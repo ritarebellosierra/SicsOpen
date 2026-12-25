@@ -1,0 +1,26 @@
+# Changelog
+
+Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
+versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
+
+## [0.1.0] - 2026-12-25
+
+Primeira versão do SicsOpen.
+
+### Adicionado
+- Importação em Rust dos bancos legados (Access `.mdb` e dBase `.dbf`), sem
+  depender do `mdbtools`, unindo as versões por identidade e não por código.
+- Telas geradas em Rust, sem JavaScript: clientes, apólices, financeiro,
+  sinistros, agenda, relatórios, cadastros, consulta ao SICS antigo e
+  configurações.
+- Autenticação nova, com senhas em Argon2. As senhas legadas não são copiadas.
+- Janela Tauri sobre protocolo próprio e comandos de terminal (`importar`,
+  `redefinir-senha`, `--versao`).
+- Instalador para o usuário e pacote `.deb`.
+- Compilação sem sudo (`scripts/ambiente-sem-sudo.sh`).
+- Documentação do sistema legado, da modelagem, das telas e da arquitetura.
+
+### Corrigido
+- Vários telefones digitados no mesmo campo do SICS são separados na importação.
+
+[0.1.0]: https://github.com/ritarebellosierra/SicsOpen/releases/tag/v0.1.0
