@@ -67,11 +67,15 @@ extra guarda a apólice cujo cliente foi apagado no próprio SICS.
 
 | Origem | Conteúdo | Situação |
 |---|---|---|
-| Azul Seguros (`AZUL-*/cliente.dbf`, 16 pastas) | clientes e propostas de 2011–2012 | importado; todos já existiam no SICS |
+| Azul Seguros (`AZUL-*/`, 16 pastas) | clientes e cotações de 2011–2012 | importado; os clientes já existiam no SICS e as cotações aparecem na ficha |
 | `Sicscep.mdb` | localidades e CEPs especiais | importado |
-| Porto Seguro (`apw`, `re`, `ppw`, `vida`…`.mdb`) | tarifas; cotações examinadas vazias | não importado |
-| Bradesco (`STM*.mdb`) | tarifas e domínios | não importado |
+| Porto Seguro (`apw`, `re`, `ppw`, `vida`…) | tarifas; cadastro nacional de imobiliárias | sem clientes da corretora |
+| Bradesco (`STM*.mdb`, `SMB.mdb`) | tarifas; empresas conveniadas; 1 linha da corretora | sem clientes da corretora |
+| `EdiWeb`, `Sisupfor` | troca de arquivos; laudos de avaliação de imóveis | outro assunto |
 | `Suporte/sicsw03.mdb` | banco-modelo sem clientes | ignorado |
+
+A varredura (`cargo run --release -p sicsopen-nucleo --example varrer -- PASTA`)
+cobriu 321 arquivos, 1.723 tabelas Access e 5,2 milhões de linhas.
 
 ### Códigos decifrados pelos dados
 

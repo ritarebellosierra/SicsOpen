@@ -13,6 +13,8 @@ versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - Seguradoras, ramos e formas de pagamento mais usados aparecem primeiro.
 
 ### Adicionado
+- Cotações do programa da Azul na ficha do cliente.
+- Exemplo `varrer`, que procura dados de clientes em bancos Access e dBase.
 - Guia para quem usava o SICS (`docs/GUIA.md`).
 
 ## [0.1.0] - 2026-12-25
