@@ -14,7 +14,7 @@ Contextos com dados reais, alvo da primeira versão do SicsOpen:
 
 | Contexto | Doc | Destaque |
 |---|---|---|
-| Clientes e pessoas | [clientes.md](clientes.md) | `clientes` (665), endereços, telefones |
+| Clientes e pessoas | [clientes.md](clientes.md) | `clientes` (178), endereços, telefones |
 | Apólices / Auto | [apolices-seguros.md](apolices-seguros.md) | `seguros` (690, núcleo), `seguro_auto` (575) |
 | Ramos elementares (RE/patrimonial) | [ramos-elementares.md](ramos-elementares.md) | `seguro_re`, coberturas (1105) |
 | Financeiro | [financeiro.md](financeiro.md) | `parcelas` (1645), `cheques` (1430), `comissoes` (1102) |
@@ -52,3 +52,7 @@ Além do banco de 2026, foram extraídos backups de 2017, 2012 e 2011
 (`data/backups/`), porque apólices antigas foram apagadas ao longo do tempo —
 alguns backups têm **mais** registros de `seguros` que o atual. A migração deve
 considerar a união para não perder histórico. Ver [../LEGACY_SICS.md](../LEGACY_SICS.md).
+
+> ⚠️ Os volumes citados nestes documentos contam **linhas do CSV** e exageram
+> tabelas com textos de várias linhas (ex.: `seguro_auto` tem 557 registros, não
+> 575). As contagens corretas aparecem no programa, em *SICS antigo*.

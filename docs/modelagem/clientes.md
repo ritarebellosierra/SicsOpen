@@ -4,7 +4,7 @@ Este documento descreve as tabelas do SICS relacionadas ao cadastro de **cliente
 
 ## clientes
 
-665 linhas, 53 colunas. Tabela central de cadastro de pessoas (físicas e jurídicas): dados de identificação, documentos, contato, endereço principal e atributos comerciais/regulatórios.
+178 registros, 53 colunas. Tabela central de cadastro de pessoas (físicas e jurídicas): dados de identificação, documentos, contato, endereço principal e atributos comerciais/regulatórios.
 
 | coluna | tipo | descrição inferida |
 | --- | --- | --- |

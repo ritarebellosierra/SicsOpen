@@ -105,3 +105,6 @@ Ver [../ARCHITECTURE.md](../ARCHITECTURE.md).
 - [WebSics Enterprise](https://www.sics.com.br/gerenciador-websics-enterprise-corretoras-seguros.html)
 - [SICS Help: versão web e mobile (TI Especialistas)](https://www.tiespecialistas.com.br/review/sics-help-tem-como-meta-dobrar-numero-de-usuarios-com-versao-web-e-mobile-desenvolvida-em-genexus/)
 - Recursos de UI da instalação: `data/SICSWIN_completo/Toolbar/` (não versionado)
+
+> **Nota (dez/2026):** o mapeamento acima cita React e comandos Tauri. As telas
+> foram feitas em HTML gerado no Rust — ver [ARCHITECTURE.md](../ARCHITECTURE.md).

@@ -43,21 +43,43 @@ Bancos Access encontrados (cópias em datas diferentes):
 > mais recente/completa que a cópia em "Backup Ricardo" (2017, 185 tabelas).
 > Migrar a partir dela. Atenção: caminho de montagem do HD externo pode mudar.
 
-### Comparação das versões (volume real de registros)
+### Comparação das versões (registros reais)
 
-| Data | Tabelas | clientes | seguros | Papel |
-|---|---:|---:|---:|---|
-| **2026-05-01** | **189** | **665** | 690 | atual / fonte de verdade |
-| 2017-05-15 | 185 | 512 | **721** | backup |
-| 2012-08-06 | 185 | 457 | **730** | backup |
-| 2011-06-03 | 185 | 371 | 623 | backup |
-| 2016 / 2011 (Suporte) | 187/185 | 0 | 0 | bancos-modelo vazios |
+| Data do arquivo | Último registro | clientes | seguros | só nesta versão* |
+|---|---|---:|---:|---|
+| 2026-05-01 | fev/2022 | 178 | 690 | base da união |
+| 2017-05-15 | abr/2017 | 148 | 721 | 11 clientes, 100 apólices |
+| 2012-08-06 | jul/2012 | 208 | 730 | 86 clientes, 137 apólices |
+| 2011-06-03 | jun/2011 | 196 | 623 | 4 clientes, 7 apólices |
+| **União** | | **279** | **934** | |
 
-> ⚠️ **Achado importante:** o banco de 2026 tem mais clientes e mais tabelas, mas
-> os backups de 2012/2017 têm **mais apólices** (`seguros`) — apólices antigas
-> foram apagadas ao longo do tempo. Para não perder histórico, a migração deve
-> considerar a **união** das versões, não só a de 2026. Todos os backups com
-> dados foram extraídos para `data/backups/{2017,2012,2011}/`.
+\* em relação às versões mais novas. O SicsOpen mostra 280 clientes: um cadastro
+extra guarda a apólice cujo cliente foi apagado no próprio SICS.
+
+> Uma versão anterior deste documento dizia 665 clientes em 2026. Era a contagem
+> de *linhas* do CSV: observações com quebra de linha contavam várias vezes.
+
+> ⚠️ **Os códigos foram renumerados entre as versões.** O mesmo `cd_cliente` é de
+> pessoas diferentes em anos diferentes. A união usa CPF/CNPJ (ou nome) para
+> clientes e cliente + `dh_inclusao` + sequência para apólices.
+
+### Outros programas no mesmo backup
+
+| Origem | Conteúdo | Situação |
+|---|---|---|
+| Azul Seguros (`AZUL-*/cliente.dbf`, 16 pastas) | clientes e propostas de 2011–2012 | importado; todos já existiam no SICS |
+| `Sicscep.mdb` | localidades e CEPs especiais | importado |
+| Porto Seguro (`apw`, `re`, `ppw`, `vida`…`.mdb`) | tarifas; cotações examinadas vazias | não importado |
+| Bradesco (`STM*.mdb`) | tarifas e domínios | não importado |
+| `Suporte/sicsw03.mdb` | banco-modelo sem clientes | ignorado |
+
+### Códigos decifrados pelos dados
+
+- `cheques` = parcelas do segurado; `parcelas` = comissão prevista/recebida.
+- `flgpgt`: 1 à vista/cheque, 2 débito, 3 cartão, 4 carnê, 6 boleto, 7 restituição.
+- Prêmio total = (líquido + custo + adicional) × (1 + IOF).
+- `ciaveiculos.vclcod` é **por seguradora**; o mesmo código muda de carro.
+- `parstatus`: significado **não confirmado**; o programa mostra "histórico (cód.)".
 
 Backup exportado pelo programa (na Área de trabalho):
 
@@ -79,8 +101,8 @@ Outros arquivos de apoio na Área de trabalho:
 - O `.mdb` aberto é a fonte de verdade. Ferramenta: **mdbtools**
   (`mdb-tables`, `mdb-schema`, `mdb-export`).
 - O `.zip` com senha **não** é necessário; ignorá-lo.
-- Preferir o `sicsw03.mdb` de 2017 (maior/mais recente); comparar contagens com
-  as cópias antigas para detectar perda/corrupção.
+- A leitura do SicsOpen foi conferida contra o `mdb-export` em 740 tabelas
+  (798 mil linhas) das quatro versões.
 
 ## Cuidados
 

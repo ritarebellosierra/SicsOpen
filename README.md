@@ -14,41 +14,71 @@ programa (`Sicsbkp_*.zip`) vêm **protegidos por senha que não temos**, mas o
 banco Access (`.mdb`) está acessível sem criptografia. O SicsOpen lê esse banco,
 migra para um formato moderno e dá vida nova ao sistema.
 
-## Princípios de arquitetura
+## O que faz
 
-> Alvo é uma máquina lenta. Cada decisão favorece leveza e processamento no
-> backend nativo.
+- **Clientes** — busca por nome, CPF/CNPJ, telefone, placa, apólice ou e-mail;
+  endereços, contas, vínculos familiares e união de cadastros repetidos.
+- **Apólices** — auto, residência, empresa e demais ramos, com coberturas,
+  parcelas, renovação em um clique e histórico de endossos.
+- **Financeiro** — parcelas, comissões e lotes.
+- **Sinistros**, **agenda**, **aniversariantes** e **consulta de CEP**.
+- **Relatórios** com impressão, planilha (CSV) e etiquetas.
+- **SICS antigo** — consulta às tabelas originais, linha por linha.
+- Senha de acesso (Argon2) e cópias de segurança automáticas.
 
-- **Tauri** como casca do app desktop (binário pequeno, baixo consumo de RAM —
-  usa o WebView do sistema, não embute um Chromium).
-- **Todo o processamento em Rust** (backend `src-tauri`): acesso a dados,
-  regras de negócio, cálculos de comissão/parcelas, geração de relatórios,
-  busca e filtros. Nada de lógica pesada no JavaScript.
-- **Frontend só para apresentação**: React por padrão; avaliando alternativas
-  mais leves (Solid / Svelte / Preact) — ver [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- **Dados em SQLite** (migrados do Access), acessados pelo Rust via `rusqlite`.
+## Arquitetura
 
-## Estrutura
+100% Rust: o núcleo gera as telas em HTML e uma janela **Tauri** as mostra, com
+o JavaScript desligado. Dados em **SQLite**. Sem Node, sem servidor, sem internet.
+Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ```
-SicsOpen/
-├── README.md
-├── CLAUDE.md            # instruções para sessões futuras do Claude
-├── docs/
-│   ├── ARCHITECTURE.md  # stack, decisões, performance no PC fraco
-│   ├── DATA_MODEL.md    # modelo de dados do SICS (tabelas e grupos)
-│   ├── LEGACY_SICS.md    # o que sabemos do sistema original / arquivos
-│   └── ROADMAP.md       # fases do projeto
-├── scripts/             # scripts de extração/migração do banco legado
-└── data/                # bancos e dumps — NÃO versionado (.gitignore)
+nucleo/      dados, regras, importação do legado e telas (testável sem janela)
+src-tauri/   a janela e os comandos de terminal
+scripts/     instalação, pacote .deb e ambiente de compilação sem sudo
+docs/        sistema legado, modelagem e arquitetura
+data/        bancos antigos — NÃO versionado
 ```
 
-## Estado atual
+## Compilar e instalar
 
-Fase 0 — **levantamento e documentação**. O código (`src-tauri`, frontend) ainda
-será scaffolded. Veja [docs/ROADMAP.md](docs/ROADMAP.md).
+Precisa de [Rust](https://rustup.rs) e, no Debian/Ubuntu/Mint:
 
-## Dados
+```bash
+sudo apt install build-essential libwebkit2gtk-4.1-dev
+# sem sudo:  source scripts/ambiente-sem-sudo.sh
+cargo build --release -p sicsopen
+./scripts/instalar.sh       # só para o seu usuário, com atalho no menu
+./scripts/pacote-deb.sh     # ou gere um pacote .deb
+```
 
-Os bancos legados e qualquer dump migrado ficam em `data/` e **não são
-commitados** (contêm dados pessoais de clientes). Veja [data/README.md](data/README.md).
+## Trazer os dados do SICS
+
+Em *Configurações → Trazer dados do SICS*, ou no terminal:
+
+```bash
+sicsopen importar /pasta/do/SicsWin /outra/pasta
+```
+
+São lidos todos os `sicsw03.mdb` encontrados, os `.dbf` da Azul Seguros e o
+`Sicscep.mdb`. As versões são **unidas**: apólices apagadas nas mais novas são
+recuperadas das antigas. Senhas do programa antigo não são copiadas.
+
+Esqueceu a senha do SicsOpen? `sicsopen redefinir-senha`.
+
+## Testes
+
+```bash
+cargo test -p sicsopen-nucleo                         # dados fictícios
+SICS_DATA=data cargo test -p sicsopen-nucleo --release # também com bancos reais
+```
+
+## Privacidade
+
+Bancos legados e migrados contêm dados pessoais e **nunca** são versionados.
+O programa grava em `~/.local/share/sicsopen`, legível só pelo dono. Os arquivos
+não são criptografados: proteja o computador e os pendrives com as cópias.
+
+## Licença
+
+[MIT](LICENSE).
