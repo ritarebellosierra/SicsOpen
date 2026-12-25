@@ -1,6 +1,6 @@
-//! Pedidos e respostas das telas, independentes da janela que as exibe.
+//! Pedidos de tela: um endereço interno e, ao gravar, os campos digitados.
 
-/// Pares nome/valor de uma query string ou formulário.
+/// Pares nome/valor de um endereço ou formulário.
 #[derive(Default, Clone, Debug)]
 pub struct Campos(pub Vec<(String, String)>);
 
@@ -78,28 +78,32 @@ impl Campos {
 
 #[derive(Debug, Clone)]
 pub struct Pedido {
+    /// `true` quando grava (envio de formulário ou botão de ação).
     pub post: bool,
     pub caminho: String,
     pub q: Campos,
     pub f: Campos,
+    /// Endereço como foi pedido, para repetir ou voltar.
+    pub url: String,
 }
 
 impl Pedido {
-    pub fn novo(metodo: &str, caminho: &str, query: &str, corpo: &[u8]) -> Self {
-        let post = metodo.eq_ignore_ascii_case("POST");
-        let f = if post { Campos::ler(&String::from_utf8_lossy(corpo)) } else { Campos::default() };
-        Pedido { post, caminho: decodificar(&caminho.replace('+', "%2B")), q: Campos::ler(query), f }
+    fn novo(post: bool, url: &str, f: Campos) -> Self {
+        let (c, q) = url.split_once('?').unwrap_or((url, ""));
+        Pedido { post, caminho: decodificar(&c.replace('+', "%2B")), q: Campos::ler(q), f, url: url.to_string() }
+    }
+
+    /// Mostrar uma tela. Nunca altera dados.
+    pub fn abrir(url: &str) -> Self {
+        Self::novo(false, url, Campos::default())
+    }
+
+    /// Enviar um formulário ou acionar um botão.
+    pub fn enviar(url: &str, campos: Vec<(String, String)>) -> Self {
+        let limpos = campos.into_iter().map(|(k, v)| (k, v.replace("\r\n", "\n").trim().to_string())).collect();
+        Self::novo(true, url, Campos(limpos))
     }
 }
-
-pub struct Resposta {
-    pub status: u16,
-    pub tipo: &'static str,
-    pub corpo: Vec<u8>,
-}
-
-/// Nada externo carrega, nenhum script roda: só o CSS embutido.
-pub const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'";
 
 #[cfg(test)]
 mod testes {

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["nucleo", "src-tauri"]
+members = ["nucleo", "janela"]
 default-members = ["nucleo"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ritarebellosierra/SicsOpen"

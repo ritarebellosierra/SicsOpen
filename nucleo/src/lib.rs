@@ -3,12 +3,14 @@
 pub mod app;
 pub mod auth;
 pub mod banco;
-pub mod http;
 pub mod importar;
 pub mod legado;
 pub mod pastas;
+pub mod pdf;
+pub mod pedido;
 pub mod telas;
 pub mod texto;
+pub mod vista;
 
 /// Erro já em português, pronto para mostrar ao usuário.
 #[derive(Debug)]

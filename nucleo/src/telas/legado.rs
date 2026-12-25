@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::app::{tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::{codificar, Pedido};
 use crate::texto::fmt_int;
+use crate::vista::{
+    botao, col, col_num, entrada, filtros, link, nota, paragrafo, t, tabela_ou, titulo, titulo_com, Bloco, Entrada, Tabela,
+};
 use rusqlite::types::Value as Valor;
 
 fn aspas(s: &str) -> String {
@@ -13,11 +16,13 @@ fn aspas(s: &str) -> String {
 pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
     let arq = a.dir.join("legado.db");
     if !arq.exists() {
-        let m = html! {
-            h1 { "SICS antigo" }
-            div class="cartao" { p { "Os dados do SICS ainda não foram trazidos para este computador." }
-                a class="botao principal" href="/config/importar" { "Trazer os dados do SICS antigo" } }
-        };
+        let m = vec![
+            titulo("SICS antigo"),
+            Bloco::Quadro(vec![
+                paragrafo(vec![t("Os dados do SICS ainda não foram trazidos para este computador.")]),
+                Bloco::Botoes(vec![botao("Trazer os dados do SICS antigo", "/config/importar").principal()]),
+            ]),
+        ];
         return tela("SICS antigo", "/legado", m);
     }
     let c = crate::banco::abrir_leitura(&arq)?;
@@ -28,29 +33,41 @@ pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
             let q = p.q.get("q").to_lowercase();
             let mut st = c.prepare("SELECT nome,linhas,colunas FROM _tabelas WHERE instr(nome,?1)>0 AND (?2 OR linhas>0) ORDER BY nome")?;
             let vazias = p.q.get("vazias") == "1";
-            let t: Vec<(String, i64, i64)> =
+            let t_: Vec<(String, i64, i64)> =
                 st.query_map(rusqlite::params![q, vazias], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
             let mut st = a.c.prepare_cached("SELECT nome,caminho,clientes,seguros,clientes_novos,seguros_novos FROM fontes ORDER BY id")?;
             type O = (String, String, i64, i64, i64, i64);
             let o: Vec<O> =
                 st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<Result<_, _>>()?;
-            let m = html! {
-                h1 { "SICS antigo" }
-                p { "Tabelas originais, só para consulta. Nada aqui é alterado pelo SicsOpen." }
-                details class="cartao" open {
-                    summary { "Bancos encontrados neste computador (" (o.len()) ")" }
-                    table { thead { tr { th { "Banco" } th class="n" { "Clientes" } th class="n" { "só aqui*" } th class="n" { "Apólices" } th class="n" { "só aqui*" } } }
-                        tbody { @for (n, cam, cl, s, cn, sn) in &o { tr { td title=(cam) { (n) } td class="n" { (cl) } td class="n" { (cn) } td class="n" { (s) } td class="n" { (sn) } } } } }
-                    p class="fraco" { "* Registros que não existiam nas versões mais novas e foram recuperados deste banco." }
-                }
-                form class="filtros" {
-                    div class="largo" { label for="q" { "Nome da tabela" } input id="q" name="q" value=(q) autofocus; }
-                    div { label for="vazias" { "Mostrar vazias" } input id="vazias" name="vazias" type="checkbox" value="1" checked[vazias]; }
-                    button class="principal" { "Procurar" }
-                }
-                table { thead { tr { th { "Tabela" } th class="n" { "Linhas" } th class="n" { "Colunas" } } }
-                    tbody { @for (n, l, k) in &t { tr { td { a href=(format!("/legado/{n}")) { (n) } } td class="n" { (fmt_int(*l)) } td class="n" { (k) } } } } }
-            };
+            let bancos = o
+                .iter()
+                .map(|(n, _, cl, s, cn, sn)| {
+                    vec![n.into(), cl.to_string().into(), cn.to_string().into(), s.to_string().into(), sn.to_string().into()]
+                })
+                .collect();
+            let colunas = vec![col("Banco"), col_num("Clientes"), col_num("só aqui*"), col_num("Apólices"), col_num("só aqui*")];
+            let tabelas = t_
+                .iter()
+                .map(|(n, l, k)| vec![link(n, format!("/legado/{}", codificar(n))).into(), fmt_int(*l).into(), k.to_string().into()])
+                .collect();
+            let campos = vec![
+                entrada("q", "Nome da tabela", q.as_str()).largura(4).foco(true),
+                entrada("vazias", "Mostrar vazias", if vazias { "1" } else { "" }).tipo(Entrada::Marca).largura(1),
+            ];
+            let m = vec![
+                titulo("SICS antigo"),
+                paragrafo(vec![t("Tabelas originais, só para consulta. Nada aqui é alterado pelo SicsOpen.")]),
+                Bloco::Recolhivel {
+                    titulo: format!("Bancos encontrados neste computador ({})", o.len()),
+                    aberto: false,
+                    blocos: vec![
+                        Tabela::new(colunas, bancos).into(),
+                        nota("* Registros que não existiam nas versões mais novas e foram recuperados deste banco."),
+                    ],
+                },
+                filtros(campos, "Procurar").into(),
+                tabela_ou(Tabela::new(vec![col("Tabela"), col_num("Linhas"), col_num("Colunas")], tabelas), "Nenhuma tabela."),
+            ];
             tela("SICS antigo", "/legado", m)
         }
         [nome] => {
@@ -97,22 +114,28 @@ pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
             // Colunas sem nada nesta página só atrapalham a leitura.
             let uteis: Vec<usize> = (0..cols.len()).filter(|i| linhas.iter().any(|l| !l[*i].is_empty())).collect();
             let presentes: i64 = c.query_row(&format!("SELECT coalesce((SELECT max(_fontes) FROM {t}),0)"), [], |r| r.get(0))?;
-            let m = html! {
-                div class="topo" { h1 { "Tabela " (nome) } a class="botao" href="/legado" { "Todas as tabelas" } }
-                form class="filtros" {
-                    div class="largo" { label for="q" { "Procurar em qualquer coluna" } input id="q" name="q" value=(q) autofocus; }
-                    div { label for="fonte" { "Banco" } select id="fonte" name="fonte" { option value="" { "Todos" }
-                        @for (b, n) in fontes.iter().filter(|x| (1i64 << x.0) <= presentes) { option value=(b) selected[fonte == Some(*b)] { (n) } } } }
-                    button class="principal" { "Procurar" }
-                }
-                @if linhas.is_empty() { p class="cartao" { "Nenhuma linha." } }
-                @else { div class="rolagem" { table {
-                    thead { tr { @for i in &uteis { th { (cols[*i]) } } } }
-                    tbody { @for l in &linhas { tr { @for i in &uteis { td { (l[*i]) } } } } }
-                } } }
-                (paginas(&p.q, pag, total))
-                @if uteis.len() < cols.len() { p class="fraco" { (cols.len() - uteis.len()) " colunas vazias nesta página foram omitidas." } }
-            };
+            let endereco = format!("/legado/{}", codificar(nome));
+            let bancos = fontes.iter().filter(|x| (1i64 << x.0) <= presentes).map(|(b, n)| (b.to_string(), n.clone()));
+            let campos = vec![
+                entrada("q", "Procurar em qualquer coluna", q).largura(3).foco(true),
+                entrada("fonte", "Banco", fonte.map(|f| f.to_string()).unwrap_or_default())
+                    .opcoes(std::iter::once((String::new(), "Todos".to_string())).chain(bancos)),
+            ];
+            let tabela = Tabela::new(
+                uteis.iter().map(|i| col(cols[*i].as_str())).collect(),
+                linhas.iter().map(|l| uteis.iter().map(|i| (&l[*i]).into()).collect()).collect(),
+            );
+            let mut form = filtros(campos, "Procurar");
+            form.acao = endereco.clone();
+            let mut m = vec![
+                titulo_com(format!("Tabela {nome}"), vec![botao("Todas as tabelas", "/legado")]),
+                form.into(),
+                tabela_ou(tabela, "Nenhuma linha."),
+                paginas(&endereco, &p.q, pag, total),
+            ];
+            if uteis.len() < cols.len() {
+                m.push(nota(format!("{} colunas vazias nesta página foram omitidas.", cols.len() - uteis.len())));
+            }
             tela(format!("Tabela {nome}"), "/legado", m)
         }
         _ => Ok(Saida::NaoAchei),

@@ -1,8 +1,13 @@
 use super::cadastro::{self, campo, exigido, Entidade, Tipo};
 use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::codificar;
+use crate::pedido::Pedido;
 use crate::texto::{digitos, fmt_cep, fmt_data, fmt_doc, fmt_telefone, normalizar};
+use crate::vista::{
+    self, botao, botao_linha, col, col_fixa, col_num, entrada, filtros, link, paragrafo, secao, secao_com, selo, t, tabela_ou, titulo,
+    titulo_com, Bloco, Celula, Cor, Tabela, Trecho,
+};
 use crate::Res;
 use rusqlite::{params, types::Value as Valor, OptionalExtension};
 
@@ -35,6 +40,7 @@ pub const UF: &[(&str, &str)] = &[
     ("SP", "SP"),
     ("TO", "TO"),
 ];
+const MAXIMO_VINCULO: i64 = 50;
 const CIVIL: &[(&str, &str)] =
     &[("S", "Solteiro(a)"), ("C", "Casado(a)"), ("D", "Divorciado(a)/Separado(a)"), ("V", "Viúvo(a)"), ("U", "União estável")];
 
@@ -146,7 +152,7 @@ pub fn nome(a: &App, id: i64) -> Res<Option<String>> {
 }
 
 /// Condição e parâmetros da busca livre de clientes.
-fn busca(q: &str) -> (String, Vec<Valor>) {
+fn busca_clientes(q: &str) -> (String, Vec<Valor>) {
     let mut cond = vec!["1=1".to_string()];
     let mut v = Vec::new();
     let n = normalizar(q);
@@ -195,7 +201,7 @@ struct Linha {
 fn lista(a: &App, p: &Pedido) -> R {
     let q = p.q.get("q");
     let pag = p.q.i("p").unwrap_or(1).max(1);
-    let (cond, mut v) = busca(q);
+    let (cond, mut v) = busca_clientes(q);
     let total: i64 =
         a.c.prepare_cached(&format!("SELECT count(*) FROM clientes c WHERE {cond}"))?
             .query_row(rusqlite::params_from_iter(&v), |r| r.get(0))?;
@@ -223,29 +229,41 @@ fn lista(a: &App, p: &Pedido) -> R {
             })
         })?
         .collect::<Result<_, _>>()?;
-    let m = html! {
-        div class="topo" { h1 { "Clientes" } a class="botao principal" href="/clientes/novo" accesskey="n" { "Novo cliente" } }
-        form class="filtros" {
-            div class="largo" { label for="q" { "Nome, CPF/CNPJ, telefone, placa, apólice ou e-mail" } input id="q" name="q" value=(q) autofocus; }
-            button class="principal" { "Procurar" }
-            @if !q.is_empty() { a class="botao" href="/clientes" { "Limpar" } }
-        }
-        @if linhas.is_empty() { p class="cartao" { "Nenhum cliente encontrado." } }
-        @else {
-            table {
-                thead { tr { th { "Nome" } th { "CPF/CNPJ" } th { "Telefone" } th { "Bairro / cidade" } th class="n" { "Apólices" } th { "Última vigência" } } }
-                tbody { @for l in &linhas { tr {
-                    td { a href=(format!("/clientes/{}", l.id)) { (l.nome) } }
-                    td class="d" { (fmt_doc(&l.doc)) }
-                    td class="d" { @if let Some((d, n)) = l.tel.split_once('|') { (fmt_telefone(d, n)) } }
-                    td { (l.cidade) }
-                    td class="n" { (l.apolices) }
-                    td class="d" { (fmt_data(&l.fim)) @if !l.fim.is_empty() && l.fim >= a.hoje { " " span class="selo ok" { "vigente" } } }
-                } } }
-            }
-        }
-        (paginas(&p.q, pag, total))
-    };
+    let tabela = Tabela::new(
+        vec![
+            col("Nome"),
+            col_fixa("CPF/CNPJ"),
+            col_fixa("Telefone"),
+            col("Bairro / cidade"),
+            col_num("Apólices"),
+            col_fixa("Última vigência"),
+        ],
+        linhas
+            .iter()
+            .map(|l| {
+                let tel = l.tel.split_once('|').map(|(d, n)| fmt_telefone(d, n)).unwrap_or_default();
+                let vigente = if !l.fim.is_empty() && l.fim >= a.hoje { selo("vigente", Cor::Ok) } else { t("") };
+                vec![
+                    link(&l.nome, format!("/clientes/{}", l.id)).into(),
+                    fmt_doc(&l.doc).into(),
+                    tel.into(),
+                    (&l.cidade).into(),
+                    l.apolices.to_string().into(),
+                    Celula::de(vec![vec![t(fmt_data(&l.fim)), vigente]]),
+                ]
+            })
+            .collect(),
+    );
+    let mut busca = filtros(vec![entrada("q", "Nome, CPF/CNPJ, telefone, placa, apólice ou e-mail", q).largura(4).foco(true)], "Procurar");
+    if !q.is_empty() {
+        busca.botoes = vec![botao("Limpar", "/clientes")];
+    }
+    let m = vec![
+        titulo_com("Clientes", vec![botao("Novo cliente", "/clientes/novo").principal().tecla('n')]),
+        busca.into(),
+        tabela_ou(tabela, "Nenhum cliente encontrado."),
+        paginas("/clientes", &p.q, pag, total),
+    ];
     tela("Clientes", "/clientes", m)
 }
 
@@ -288,7 +306,8 @@ fn editar(a: &mut App, p: &Pedido, id: Option<i64>) -> R {
         Some(i) => ("Editar cliente", format!("/clientes/{i}")),
         None => ("Novo cliente", "/clientes".into()),
     };
-    let m = html! { h1 { (t) } (cadastro::formulario(&a.c, &CLIENTE, &f, &erros, &voltar)?) };
+    let mut m = vec![titulo(t)];
+    m.extend(cadastro::formulario(&a.c, &CLIENTE, &f, &erros, &voltar)?);
     tela(t, "/clientes", m)
 }
 
@@ -325,12 +344,14 @@ fn item_filho(a: &mut App, p: &Pedido, cli: i64, nome: &str, e: &'static Entidad
     } else {
         f.definir("atual", "1");
     }
-    let m = html! {
-        h1 { (if id.is_some() { "Editar " } else { "Adicionar " }) (e.nome) }
-        p { "Cliente: " strong { (nome) } }
-        (cadastro::formulario(&a.c, e, &f, &erros, &voltar)?)
-        @if let Some(i) = id { (acao(&format!("/clientes/{cli}/{}/{i}/excluir", e.tabela), "Excluir", "perigo")) }
-    };
+    let mut m = vec![
+        titulo(format!("{}{}", if id.is_some() { "Editar " } else { "Adicionar " }, e.nome)),
+        paragrafo(vec![t("Cliente:"), t(nome).forte()]),
+    ];
+    m.extend(cadastro::formulario(&a.c, e, &f, &erros, &voltar)?);
+    if let Some(i) = id {
+        m.push(Bloco::Botoes(vec![vista::acao("Excluir", format!("/clientes/{cli}/{}/{i}/excluir", e.tabela)).perigo()]));
+    }
     tela(e.nome, "/clientes", m)
 }
 
@@ -359,14 +380,21 @@ fn excluir(a: &mut App, p: &Pedido, id: i64, nome: &str) -> R {
 fn unir(a: &mut App, p: &Pedido, id: i64, nome_dele: &str, outro: i64) -> R {
     let Some(nome_outro) = nome(a, outro)? else { return Ok(Saida::NaoAchei) };
     if !p.post {
-        let m = html! {
-            div class="cartao" {
-                h1 { "Unir cadastros repetidos?" }
-                p { "Apólices, telefones e endereços de " strong { (nome_outro) } " (cadastro " (outro) ") passarão para " strong { (nome_dele) } " (cadastro " (id) "), e o cadastro " (outro) " deixará de existir." }
-                p { "Só faça isso se tiver certeza de que é a mesma pessoa." }
-                div class="botoes" { (acao(&format!("/clientes/{id}/unir/{outro}"), "Sim, é a mesma pessoa", "perigo")) a class="botao" href=(format!("/clientes/{id}")) { "Não, voltar" } }
-            }
-        };
+        let m = vec![Bloco::Quadro(vec![
+            titulo("Unir cadastros repetidos?"),
+            paragrafo(vec![
+                t("Apólices, telefones e endereços de"),
+                t(nome_outro.as_str()).forte(),
+                t(format!("(cadastro {outro}) passarão para")),
+                t(nome_dele).forte(),
+                t(format!("(cadastro {id}), e o cadastro {outro} deixará de existir.")),
+            ]),
+            paragrafo(vec![t("Só faça isso se tiver certeza de que é a mesma pessoa.")]),
+            Bloco::Botoes(vec![
+                vista::acao("Sim, é a mesma pessoa", format!("/clientes/{id}/unir/{outro}")).perigo(),
+                botao("Não, voltar", format!("/clientes/{id}")),
+            ]),
+        ])];
         return tela("Unir cadastros", "/clientes", m);
     }
     let tx = a.c.unchecked_transaction()?;
@@ -391,6 +419,8 @@ fn unir(a: &mut App, p: &Pedido, id: i64, nome_dele: &str, outro: i64) -> R {
     ir("Cadastros unidos.", format!("/clientes/{id}"))
 }
 
+/// Primeiro procura a outra pessoa, depois escolhe: o cadastro inteiro não cabe
+/// numa lista.
 fn vinculo(a: &mut App, p: &Pedido, id: i64, nome: &str) -> R {
     if p.post {
         if let Some(outro) = p.f.i("parente").filter(|x| *x != id) {
@@ -402,40 +432,59 @@ fn vinculo(a: &mut App, p: &Pedido, id: i64, nome: &str) -> R {
         }
         a.avisar(false, "Escolha a outra pessoa.");
     }
-    let todos = cadastro::opcoes(&a.c, "SELECT id,nome FROM clientes ORDER BY nome_busca")?;
-    let m = html! {
-        h1 { "Vincular a outro cliente" }
-        form method="post" class="cartao" {
-            div class="grade" {
-                div class="campo l3" { label for="tipo" { "A outra pessoa é… (cônjuge, filho, sócio) de " (nome) } input id="tipo" name="tipo" autofocus; }
-                div class="campo l3" { label for="parente" { "Outra pessoa" } select id="parente" name="parente" {
-                    option value="" { "—" } @for (i, n) in &todos { option value=(i) { (n) } } } }
+    let q = p.q.get("q");
+    let mut busca = filtros(vec![entrada("q", "Nome, CPF ou telefone da outra pessoa", q).largura(4).foco(q.is_empty())], "Procurar");
+    busca.acao = format!("/clientes/{id}/vinculos");
+    let mut m = vec![titulo("Vincular a outro cliente"), paragrafo(vec![t("Cliente:"), t(nome).forte()]), busca.into()];
+    if !q.is_empty() {
+        let (cond, mut v) = busca_clientes(q);
+        v.push(Valor::Integer(id));
+        let k = v.len();
+        let sql = format!("SELECT c.id,c.nome FROM clientes c WHERE {cond} AND c.id<>?{k} ORDER BY c.nome_busca LIMIT {MAXIMO_VINCULO}");
+        let mut st = a.c.prepare_cached(&sql)?;
+        let achados: Vec<(String, String)> = st
+            .query_map(rusqlite::params_from_iter(&v), |r| Ok((r.get::<_, i64>(0)?.to_string(), r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        if achados.is_empty() {
+            m.push(vazio("Nenhum cliente encontrado."));
+        } else {
+            let cortado = achados.len() as i64 == MAXIMO_VINCULO;
+            let campos = vec![
+                entrada("parente", "Outra pessoa", "").opcoes(std::iter::once((String::new(), "—".into())).chain(achados)).largura(3),
+                entrada("tipo", "Ela é… (cônjuge, filho, sócio)", p.f.get("tipo")).largura(3).foco(true),
+            ];
+            let mut form = vista::formulario(format!("/clientes/{id}/vinculos?q={}", codificar(q)), campos, "Salvar");
+            form.botoes = vec![botao("Cancelar", format!("/clientes/{id}"))];
+            m.push(Bloco::Quadro(vec![form.into()]));
+            if cortado {
+                m.push(vista::nota("Há mais resultados. Digite mais letras para encontrar."));
             }
-            div class="botoes" { button class="principal" { "Salvar" } a class="botao" href=(format!("/clientes/{id}")) { "Cancelar" } }
         }
-    };
+    }
     tela("Vínculo", "/clientes", m)
 }
 
 /// Bloco com valores que outras versões do SICS tinham para o registro.
-pub fn divergencias(a: &App, ent: &str, id: i64) -> Res<Markup> {
+pub fn divergencias(a: &App, ent: &str, id: i64) -> Res<Option<Bloco>> {
     let mut st = a.c.prepare_cached(
         "SELECT d.campo,d.valor,f.nome FROM divergencias d JOIN fontes f ON f.id=d.fonte WHERE entidade=?1 AND registro_id=?2 ORDER BY d.campo,d.id",
     )?;
     let v: Vec<(String, String, String)> =
         st.query_map(params![ent, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-    Ok(html! {
-        @if !v.is_empty() {
-            details class="cartao nao-imprime" {
-                summary { "Informações diferentes em versões antigas do SICS (" (v.len()) ")" }
-                table { tbody { @for (c, x, f) in &v { tr {
-                    td class="d" { (c.replace('_', " ")) }
-                    td class="texto" { @if matches!(c.as_str(), "nascimento" | "inicio" | "termino" | "cnh_vencimento") { (fmt_data(x)) } @else { (x) } }
-                    td class="fraco d" { (f) }
-                } } } }
-            }
-        }
-    })
+    Ok((!v.is_empty()).then(|| {
+        let linhas = v
+            .iter()
+            .map(|(c, x, f)| {
+                let data = matches!(c.as_str(), "nascimento" | "inicio" | "termino" | "cnh_vencimento");
+                vec![c.replace('_', " ").into(), if data { fmt_data(x).into() } else { x.into() }, t(f).fraco().into()]
+            })
+            .collect();
+        Bloco::SoNaTela(vec![Bloco::Recolhivel {
+            titulo: format!("Informações diferentes em versões antigas do SICS ({})", v.len()),
+            aberto: false,
+            blocos: vec![Tabela::new(vec![col_fixa(""), col(""), col_fixa("")], linhas).into()],
+        }])
+    }))
 }
 
 fn ver(a: &mut App, id: i64) -> R {
@@ -470,68 +519,90 @@ fn ver(a: &mut App, id: i64) -> R {
          AND ((c.doc<>'' AND o.doc=c.doc) OR (o.nome_busca=c.nome_busca AND (c.doc='' OR o.doc=''))) WHERE c.id=?1",
     )?;
     let repetidos: Vec<(i64, String, i64)> = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-    let m = html! {
-        @for (i, n, k) in &repetidos {
-            div class="aviso ruim nao-imprime" {
-                "Possível cadastro repetido: " a href=(format!("/clientes/{i}")) { (n) } " (" (k) " apólices). "
-                a class="botao pequeno" href=(format!("{u}/unir/{i}")) { "Unir a este" }
-            }
-        }
-        div class="topo" {
-            h1 { (nome) }
-            div class="botoes" {
-                a class="botao principal" href=(format!("/seguros/novo?cliente={id}")) { "Nova apólice" }
-                a class="botao" href=(format!("{u}/editar")) accesskey="e" { "Editar" }
-                (botao_imprimir())
-                a class="botao perigo" href=(format!("{u}/excluir")) { "Excluir" }
-            }
-        }
-        div class="cartao" {
-            dl {
-                (dado(if f.get("pessoa") == "J" { "CNPJ" } else { "CPF" }, f.get("doc")))
-                (dado(if f.get("pessoa") == "J" { "Fundação" } else { "Nascimento" }, f.get("nascimento")))
-                (dado("Sexo", rotulo(&[("F", "Feminino"), ("M", "Masculino")], f.get("sexo"))))
-                (dado("Estado civil", rotulo(CIVIL, f.get("estado_civil"))))
-                (dado("Profissão / atividade", f.get("profissao")))
-                (dado("E-mail", f.get("email")))
-                (dado("Contato", f.get("contato")))
-                (dado("RG", &[f.get("rg"), f.get("rg_orgao"), f.get("rg_data")].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ")))
-                (dado("CNH", &[f.get("cnh"), f.get("cnh_categoria")].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" · ")))
-                (dado("Vencimento da CNH", f.get("cnh_vencimento")))
-                (dado("Origem", origem.as_deref().unwrap_or("")))
-            }
-            @if !f.get("obs").is_empty() { h2 { "Observações" } div class="texto" { (f.get("obs")) } }
-        }
-        div class="duas" {
-            section class="cartao" {
-                div class="topo" { h2 { "Telefones" } a class="botao pequeno nao-imprime" href=(format!("{u}/telefones/novo")) { "Adicionar" } }
-                @for (i, d, n, r, at) in &tel { div {
-                    a href=(format!("{u}/telefones/{i}")) { (fmt_telefone(d, n)) } " " span class="fraco" { (r) }
-                    @if !at { " " span class="selo" { "antigo" } }
-                } }
-                @if tel.is_empty() { p class="fraco" { "Nenhum telefone." } }
-                div class="topo" { h2 { "Contas bancárias" } a class="botao pequeno nao-imprime" href=(format!("{u}/contas/novo")) { "Adicionar" } }
-                @for (i, b, ag, c) in &contas { div { a href=(format!("{u}/contas/{i}")) { (b) } " · ag. " (ag) " · conta " (c) } }
-                div class="topo" { h2 { "Família e vínculos" } a class="botao pequeno nao-imprime" href=(format!("{u}/vinculos")) { "Adicionar" } }
-                @for (i, c, n, t) in &vin { div {
-                    a href=(format!("/clientes/{c}")) { (n) } " " span class="fraco" { (t.to_lowercase()) } " "
-                    span class="nao-imprime" { (acao(&format!("{u}/vinculos/{i}/excluir"), "remover", "pequeno")) }
-                } }
-            }
-            section class="cartao" {
-                div class="topo" { h2 { "Endereços" } a class="botao pequeno nao-imprime" href=(format!("{u}/enderecos/novo")) { "Adicionar" } }
-                @for (i, r, l, b, at) in &end { p {
-                    a href=(format!("{u}/enderecos/{i}")) { (if r.is_empty() { "Endereço" } else { r }) }
-                    @if !at { " " span class="selo" { "antigo" } }
-                    br; (l) br;
-                    @if let Some((b, c)) = b.rsplit_once('|') { (b) @if !c.is_empty() { " · CEP " (fmt_cep(c)) } }
-                } }
-                @if end.is_empty() { p class="fraco" { "Nenhum endereço." } }
-            }
-        }
-        h2 { "Apólices" }
-        (apolices)
-        (divergencias(a, "cliente", id)?)
-    };
+    let mut m: Vec<Bloco> = repetidos
+        .iter()
+        .map(|(i, n, k)| {
+            Bloco::SoNaTela(vec![Bloco::Aviso {
+                cor: Cor::Ruim,
+                trechos: vec![
+                    t("Possível cadastro repetido:"),
+                    link(n, format!("/clientes/{i}")),
+                    t(format!("({k} apólices).")),
+                    link("Unir a este", format!("{u}/unir/{i}")).forte(),
+                ],
+            }])
+        })
+        .collect();
+    m.push(titulo_com(
+        nome.as_str(),
+        vec![
+            botao("Nova apólice", format!("/seguros/novo?cliente={id}")).principal(),
+            botao("Editar", format!("{u}/editar")).tecla('e'),
+            botao_imprimir(),
+            botao("Excluir", format!("{u}/excluir")).perigo(),
+        ],
+    ));
+    let empresa = f.get("pessoa") == "J";
+    let junto = |c: &[&str]| c.iter().map(|x| f.get(x)).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+    let dados = [
+        dado(if empresa { "CNPJ" } else { "CPF" }, f.get("doc")),
+        dado(if empresa { "Fundação" } else { "Nascimento" }, f.get("nascimento")),
+        dado("Sexo", rotulo(&[("F", "Feminino"), ("M", "Masculino")], f.get("sexo"))),
+        dado("Estado civil", rotulo(CIVIL, f.get("estado_civil"))),
+        dado("Profissão / atividade", f.get("profissao")),
+        dado("E-mail", f.get("email")),
+        dado("Contato", f.get("contato")),
+        dado("RG", &junto(&["rg", "rg_orgao", "rg_data"])),
+        dado("CNH", &junto(&["cnh", "cnh_categoria"])),
+        dado("Vencimento da CNH", f.get("cnh_vencimento")),
+        dado("Origem", origem.as_deref().unwrap_or("")),
+    ];
+    let mut ficha = vec![Bloco::Dados(dados.into_iter().flatten().collect())];
+    if !f.get("obs").is_empty() {
+        ficha.push(secao("Observações"));
+        ficha.push(paragrafo(vec![t(f.get("obs"))]));
+    }
+    m.push(Bloco::Quadro(ficha));
+
+    let adicionar = |nome: &str, url: String| secao_com(nome, vec![botao("Adicionar", url)]);
+    let antigo = |atual: bool| if atual { t("") } else { selo("antigo", Cor::Neutra) };
+    let linha = |l: Vec<Trecho>| paragrafo(l.into_iter().filter(|x| !x.texto.is_empty()).collect());
+    let mut contatos = vec![adicionar("Telefones", format!("{u}/telefones/novo"))];
+    contatos.extend(
+        tel.iter()
+            .map(|(i, d, n, r, atual)| linha(vec![link(fmt_telefone(d, n), format!("{u}/telefones/{i}")), t(r).fraco(), antigo(*atual)])),
+    );
+    if tel.is_empty() {
+        contatos.push(vista::nota("Nenhum telefone."));
+    }
+    contatos.push(adicionar("Contas bancárias", format!("{u}/contas/novo")));
+    contatos
+        .extend(contas.iter().map(|(i, b, ag, c)| linha(vec![link(b, format!("{u}/contas/{i}")), t(format!("· ag. {ag} · conta {c}"))])));
+    contatos.push(adicionar("Família e vínculos", format!("{u}/vinculos")));
+    contatos.extend(vin.iter().map(|(i, c, n, tipo)| {
+        linha(vec![
+            link(n, format!("/clientes/{c}")),
+            t(tipo.to_lowercase()).fraco(),
+            botao_linha("remover", format!("{u}/vinculos/{i}/excluir")),
+        ])
+    }));
+
+    let mut enderecos = vec![adicionar("Endereços", format!("{u}/enderecos/novo"))];
+    for (i, r, l, b, atual) in &end {
+        let nome = if r.is_empty() { "Endereço" } else { r };
+        enderecos.push(linha(vec![link(nome, format!("{u}/enderecos/{i}")), antigo(*atual)]));
+        let cidade = b.rsplit_once('|').map(|(b, c)| {
+            let cep = if c.is_empty() { String::new() } else { format!(" · CEP {}", fmt_cep(c)) };
+            format!("{b}{cep}")
+        });
+        enderecos.push(linha(vec![t(format!("{l}\n{}", cidade.unwrap_or_default()))]));
+    }
+    if end.is_empty() {
+        enderecos.push(vista::nota("Nenhum endereço."));
+    }
+    m.push(Bloco::Colunas(vec![vec![Bloco::Quadro(contatos)], vec![Bloco::Quadro(enderecos)]]));
+    m.push(secao("Apólices"));
+    m.push(apolices);
+    m.extend(divergencias(a, "cliente", id)?);
     tela(nome, "/clientes", m)
 }

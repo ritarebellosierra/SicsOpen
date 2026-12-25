@@ -1,8 +1,8 @@
 //! Formulários gerados a partir da descrição dos campos: exibir, validar e gravar.
 
-use crate::http::Campos;
+use crate::pedido::Campos;
+use crate::vista::{self, botao, entrada, Bloco, Entrada};
 use crate::{texto, Res};
-use maud::{html, Markup};
 use rusqlite::{params_from_iter, types::Value as Valor, Connection, OptionalExtension};
 
 #[derive(Clone, Copy)]
@@ -196,68 +196,42 @@ pub fn opcoes(c: &Connection, sql: &str) -> Res<Vec<(String, String)>> {
     Ok(v)
 }
 
-fn seletor(id: &str, nome: &str, atual: &str, op: &[(&str, &str)], vazio: bool) -> Markup {
-    html! {
-        select id=(id) name=(nome) {
-            @if vazio { option value="" { "—" } }
-            @for (v, t) in op { option value=(v) selected[*v == atual] { (t) } }
-        }
-    }
-}
-
-pub fn campos_html(c: &Connection, e: &Entidade, f: &Campos, erros: &Erros) -> Res<Markup> {
-    let mut partes = Vec::new();
+pub fn campos(c: &Connection, e: &Entidade, f: &Campos, erros: &Erros) -> Res<Vec<vista::Campo>> {
+    let mut v = Vec::with_capacity(e.campos.len());
     for (i, x) in e.campos.iter().enumerate() {
-        let v = f.get(x.col);
-        let erro = erros.iter().find(|y| y.0 == x.col).map(|y| &y.1);
-        let foco = if erros.is_empty() { i == 0 } else { erros[0].0 == x.col };
-        let entrada = match x.tipo {
-            Tipo::Area => html! { textarea id=(x.col) name=(x.col) rows="4" { (v) } },
-            Tipo::Opcoes(o) => seletor(x.col, x.col, v, o, !x.obrigatorio && o.iter().all(|y| !y.0.is_empty())),
-            Tipo::Ref(sql) => {
-                let o = opcoes(c, sql)?;
-                let o: Vec<(&str, &str)> = o.iter().map(|y| (y.0.as_str(), y.1.as_str())).collect();
-                seletor(x.col, x.col, v, &o, true)
-            }
-            Tipo::SimNao => html! { input id=(x.col) name=(x.col) type="checkbox" value="1" checked[!v.is_empty() && v != "0"]; },
-            t => {
-                let dica = match t {
-                    Tipo::Data => Some("dd/mm/aaaa"),
-                    Tipo::Hora => Some("hh:mm"),
-                    Tipo::Dinheiro => Some("0,00"),
-                    _ => None,
-                };
-                let modo = matches!(
-                    t,
-                    Tipo::Data | Tipo::Hora | Tipo::Dinheiro | Tipo::Decimal | Tipo::Inteiro | Tipo::Documento | Tipo::Cep | Tipo::Digitos
-                )
-                .then_some("num");
-                html! { input id=(x.col) name=(x.col) type="text" value=(v) placeholder=[dica] class=[modo] autofocus[foco] autocomplete="off"; }
-            }
+        let atual = f.get(x.col);
+        let rotulo = if x.obrigatorio { format!("{} *", x.rotulo) } else { x.rotulo.to_string() };
+        let foco = match erros.first() {
+            Some(e) => e.0 == x.col,
+            None => i == 0,
         };
-        partes.push(html! {
-            div class=(format!("campo l{}{}", x.larg, if erro.is_some() { " erro" } else { "" })) {
-                label for=(x.col) { (x.rotulo) @if x.obrigatorio { " *" } }
-                (entrada)
-                @if let Some(m) = erro { span class="msg" { (m) } }
+        let mut campo = entrada(x.col, rotulo, atual).largura(x.larg).foco(foco);
+        campo.erro = erros.iter().find(|y| y.0 == x.col).map(|y| y.1.clone());
+        campo = match x.tipo {
+            Tipo::Area => campo.tipo(Entrada::Area),
+            Tipo::Opcoes(o) => {
+                let vazio = (!x.obrigatorio && o.iter().all(|y| !y.0.is_empty())).then_some(("", "—"));
+                campo.opcoes(vazio.into_iter().chain(o.iter().copied()))
             }
-        });
+            Tipo::Ref(sql) => campo.opcoes(std::iter::once((String::new(), "—".to_string())).chain(opcoes(c, sql)?)),
+            Tipo::SimNao => campo.tipo(Entrada::Marca),
+            Tipo::Data => campo.dica("dd/mm/aaaa"),
+            Tipo::Hora => campo.dica("hh:mm"),
+            Tipo::Dinheiro => campo.dica("0,00"),
+            _ => campo,
+        };
+        v.push(campo);
     }
-    Ok(html! { div class="grade" { @for p in &partes { (p) } } })
+    Ok(v)
 }
 
-/// Formulário completo com botões.
-pub fn formulario(c: &Connection, e: &Entidade, f: &Campos, erros: &Erros, voltar: &str) -> Res<Markup> {
-    Ok(html! {
-        form method="post" class="cartao" {
-            @if !erros.is_empty() { p class="aviso ruim" { "Confira os campos marcados em vermelho." } }
-            (campos_html(c, e, f, erros)?)
-            div class="botoes" {
-                button class="principal" accesskey="s" { "Salvar" }
-                a class="botao" href=(voltar) { "Cancelar" }
-            }
-        }
-    })
+/// Formulário completo, que grava no próprio endereço da tela.
+pub fn formulario(c: &Connection, e: &Entidade, f: &Campos, erros: &Erros, voltar: &str) -> Res<Vec<Bloco>> {
+    let mut form = vista::formulario("", campos(c, e, f, erros)?, "Salvar");
+    form.botoes = vec![botao("Cancelar", voltar)];
+    let aviso = (!erros.is_empty())
+        .then(|| Bloco::Aviso { cor: vista::Cor::Ruim, trechos: vec![vista::t("Confira os campos marcados em vermelho.")] });
+    Ok(aviso.into_iter().chain([Bloco::Quadro(vec![form.into()])]).collect())
 }
 
 #[cfg(test)]

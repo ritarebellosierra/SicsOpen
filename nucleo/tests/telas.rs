@@ -1,7 +1,9 @@
 //! Uso do programa de ponta a ponta, sem janela.
 
-use sicsopen_nucleo::app::App;
-use sicsopen_nucleo::http::{codificar, Pedido};
+use sicsopen_nucleo::app::{App, Resposta};
+use sicsopen_nucleo::pedido::{codificar, Pedido};
+use sicsopen_nucleo::telas::MENU;
+use sicsopen_nucleo::vista::{Bloco, Destino, Entrada, Tela};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 
@@ -16,10 +18,6 @@ impl Drop for Uso {
     }
 }
 
-fn texto(b: Vec<u8>) -> String {
-    String::from_utf8(b).unwrap()
-}
-
 impl Uso {
     fn novo(nome: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("sicsopen-{nome}-{}", std::process::id()));
@@ -31,32 +29,58 @@ impl Uso {
         u.post("/primeiro-acesso", &[("nome", "rita"), ("senha", "segredo"), ("repetida", "segredo")]);
         u
     }
-    fn pedir(&mut self, metodo: &str, url: &str, corpo: &str) -> (u16, String) {
-        let (c, q) = url.split_once('?').unwrap_or((url, ""));
-        let r = self.a.atender(&Pedido::novo(metodo, c, &q.replace("&amp;", "&"), corpo.as_bytes()));
-        (r.status, texto(r.corpo))
+    fn pedir(&mut self, url: &str) -> Resposta {
+        self.a.atender(&Pedido::abrir(url))
+    }
+    fn tela(&mut self, url: &str) -> Tela {
+        let r = self.pedir(url);
+        assert_eq!(r.status, 200, "{url}: {}", r.tela.texto());
+        r.tela
     }
     fn get(&mut self, url: &str) -> String {
-        let (s, t) = self.pedir("GET", url, "");
-        assert_eq!(s, 200, "GET {url}: {t}");
-        t
+        self.tela(url).texto()
     }
-    /// Envia e segue o redirecionamento; devolve (destino, página).
+    /// Envia um formulário; devolve (tela de destino, texto). O destino fica
+    /// vazio quando o próprio envio mostra uma tela (erro ou pergunta).
     fn post(&mut self, url: &str, campos: &[(&str, &str)]) -> (String, String) {
-        let corpo: Vec<String> = campos.iter().map(|(k, v)| format!("{k}={}", codificar(v))).collect();
-        let (s, t) = self.pedir("POST", url, &corpo.join("&"));
-        assert_eq!(s, 200, "POST {url}: {t}");
-        match t.split_once("content=\"0;url=") {
-            Some((_, r)) => {
-                let d = r.split('"').next().unwrap().to_string();
-                let p = self.get(&d);
-                (d, p)
-            }
-            None => (String::new(), t),
-        }
+        let campos = campos.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let r = self.a.atender(&Pedido::enviar(url, campos));
+        let t = r.tela.texto();
+        assert_eq!(r.status, 200, "POST {url}: {t}");
+        (if r.navegavel { r.url } else { String::new() }, t)
     }
     fn n(&self, sql: &str) -> i64 {
         self.a.c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+    /// Segue todos os links a partir do menu; devolve (telas, a mais lenta).
+    fn rastrear(&mut self) -> (usize, std::time::Duration, String) {
+        let mut fila: VecDeque<String> = MENU.iter().map(|m| m.0.to_string()).chain(["/config".into()]).collect();
+        let mut vistos: HashSet<String> = fila.iter().cloned().collect();
+        let (mut n, mut pior) = (0, (std::time::Duration::ZERO, String::new()));
+        while let Some(url) = fila.pop_front() {
+            let t0 = std::time::Instant::now();
+            let tela = self.tela(&url);
+            let dt = t0.elapsed();
+            if dt > pior.0 {
+                pior = (dt, url.clone());
+            }
+            n += 1;
+            for b in tela.todos() {
+                if let Bloco::Formulario(f) = b {
+                    assert!(f.acao.starts_with('/'), "formulário sem destino em {url}");
+                }
+            }
+            for d in tela.destinos() {
+                let Destino::Abrir(alvo) = d else { continue };
+                assert!(alvo.starts_with('/'), "link relativo {alvo} em {url}");
+                // Paginação: as primeiras páginas bastam nas tabelas enormes.
+                let pag = alvo.split("p=").nth(1).and_then(|x| x.parse::<i64>().ok()).unwrap_or(1);
+                if alvo != "/sair" && pag <= 30 && vistos.insert(alvo.clone()) {
+                    fila.push_back(alvo);
+                }
+            }
+        }
+        (n, pior.0, pior.1)
     }
 }
 
@@ -81,7 +105,7 @@ fn ciclo_completo() {
     let mut u = Uso::com_usuario("ciclo");
     // Validação devolve o que foi digitado, sem gravar.
     let (_, t) = u.post("/clientes/novo", &[("nome", "<b>Zé & Cia"), ("pessoa", "F"), ("doc", "123"), ("nascimento", "31/02/1980")]);
-    assert!(t.contains("CPF/CNPJ inválido") && t.contains("Data inválida") && t.contains("&lt;b&gt;Zé &amp; Cia"));
+    assert!(t.contains("CPF/CNPJ inválido") && t.contains("Data inválida") && t.contains("<b>Zé & Cia"), "{t}");
     assert_eq!(u.n("SELECT count(*) FROM clientes"), 0);
 
     let cli = [("nome", "José Exemplo"), ("pessoa", "F"), ("doc", "529.982.247-25"), ("nascimento", "10/05/1980")];
@@ -168,6 +192,31 @@ fn ciclo_completo() {
     u.post("/config/restaurar", &[("arquivo", &copia), ("certeza", "1")]);
     assert_eq!(u.n("SELECT count(*) FROM seguros"), 2);
     assert_eq!(u.n("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+
+    // Todos os links levam a alguma tela.
+    let (n, ..) = u.rastrear();
+    assert!(n > 40, "{n}");
+}
+
+#[test]
+fn impressao_em_pdf() {
+    let mut u = Uso::com_usuario("imprimir");
+    for i in 0..230 {
+        u.post("/clientes/novo", &[("nome", &format!("Cliente {i:03}")), ("pessoa", "F")]);
+    }
+    // Na tela o relatório vem em partes; o papel traz tudo.
+    let t = u.get("/relatorios/clientes");
+    assert!(t.contains("Cliente 000") && !t.contains("Cliente 229") && t.contains("página 1 de 2"), "{t}");
+    assert!(u.get("/relatorios/clientes?p=2").contains("Cliente 229"));
+    let arq = u.a.imprimir("/relatorios/clientes?p=2").unwrap();
+    let pdf = std::fs::read(&arq).unwrap();
+    let tem = |s: &str| pdf.windows(s.len()).any(|w| w == s.as_bytes());
+    assert!(pdf.starts_with(b"%PDF") && tem("Cliente 000") && tem("Cliente 229"));
+    // Só o último PDF fica no disco.
+    let outro = u.a.imprimir("/clientes/1").unwrap();
+    assert!(!arq.exists() && outro.exists());
+    u.get("/sair");
+    assert!(u.a.imprimir("/clientes/1").is_err());
 }
 
 #[test]
@@ -179,6 +228,22 @@ fn unir_cadastros_repetidos() {
     u.post("/clientes/1/telefones/novo", &[("numero", "22223333")]);
     u.post("/clientes/2/telefones/novo", &[("numero", "22223333")]);
     u.post("/clientes/2/telefones/novo", &[("numero", "44445555")]);
+    let achados = |t: &Tela| {
+        t.todos()
+            .into_iter()
+            .filter_map(|b| match b {
+                Bloco::Formulario(f) => f.campos.iter().find(|c| c.nome == "parente"),
+                _ => None,
+            })
+            .flat_map(|c| match &c.tipo {
+                Entrada::Opcoes(o) => o.iter().filter(|x| !x.0.is_empty()).map(|x| x.1.clone()).collect(),
+                _ => Vec::new(),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(achados(&u.tela("/clientes/2/vinculos")).is_empty());
+    assert_eq!(achados(&u.tela("/clientes/2/vinculos?q=fil")), ["Filha"]);
+    assert!(achados(&u.tela("/clientes/2/vinculos?q=helio+teste")).iter().all(|n| n == "Hélio Teste"), "nunca ele mesmo");
     u.post("/clientes/2/vinculos", &[("parente", "3"), ("tipo", "filha")]);
     u.post("/clientes/2/vinculos", &[("parente", "1"), ("tipo", "?")]);
     u.post("/cadastros/ramos/novo", &[("nome", "R")]);
@@ -213,14 +278,13 @@ fn entradas_hostis() {
             "/seguros?p=",
             "/legado?q=",
         ] {
-            let t = u.get(&format!("{base}{q}"));
-            assert!(!t.contains("<script"), "{base}{q}");
+            u.get(&format!("{base}{q}"));
         }
     }
     for url in
         ["/clientes/99", "/clientes/x", "/seguros/-1", "/nada", "/clientes/1/usuarios/1", "/relatorios/xx", "/agenda/77", "/../etc/passwd"]
     {
-        assert_eq!(u.pedir("GET", url, "").0, 404, "{url}");
+        assert_eq!(u.pedir(url).status, 404, "{url}");
     }
     u.get("/clientes?p=99999999");
     u.get("/clientes?p=-5");
@@ -239,32 +303,8 @@ fn rastrear_dados_reais() {
     let (_, t) = u.post("/config/importar", &[("pasta", &pasta)]);
     assert!(t.contains("Pronto:"), "{t}");
     assert_eq!(u.n("SELECT count(*) FROM usuarios"), 1, "o usuário criado sobrevive à importação");
-    let mut fila = VecDeque::from(["/".to_string()]);
-    let mut vistos: HashSet<String> = fila.iter().cloned().collect();
-    let (mut n, mut pior) = (0, (std::time::Duration::ZERO, String::new()));
-    while let Some(url) = fila.pop_front() {
-        let t0 = std::time::Instant::now();
-        let t = u.get(&url);
-        let dt = t0.elapsed();
-        if dt > pior.0 {
-            pior = (dt, url.clone());
-        }
-        n += 1;
-        for h in t.split("href=\"").skip(1).filter_map(|x| x.split('"').next()) {
-            let h = h.replace("&amp;", "&");
-            let alvo = if h.starts_with('?') { format!("{}{h}", url.split('?').next().unwrap()) } else { h };
-            // Paginação: as primeiras páginas bastam nas tabelas enormes.
-            let pag = alvo.split("p=").nth(1).and_then(|x| x.parse::<i64>().ok()).unwrap_or(1);
-            if alvo.starts_with('/')
-                && !["/sair", "/imprimir", "/estilo.css"].contains(&alvo.as_str())
-                && pag <= 30
-                && vistos.insert(alvo.clone())
-            {
-                fila.push_back(alvo);
-            }
-        }
-    }
-    println!("{n} páginas visitadas; mais lenta: {:?} em {}", pior.0, pior.1);
+    let (n, tempo, url) = u.rastrear();
+    println!("{n} telas visitadas; mais lenta: {tempo:?} em {url}");
     assert!(n > 5000, "{n}");
-    assert!(pior.0.as_millis() < 1500, "{pior:?}");
+    assert!(tempo.as_millis() < 1500, "{tempo:?} em {url}");
 }

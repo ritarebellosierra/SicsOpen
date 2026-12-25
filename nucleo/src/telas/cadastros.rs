@@ -1,8 +1,11 @@
 use super::cadastro::{self, campo, exigido, Entidade, Tipo};
 use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::Pedido;
 use crate::texto::{digitos, fmt_cep, normalizar};
+use crate::vista::{
+    acao, botao, cartao, col, col_fixa, col_num, entrada, filtros, link, nota, tabela_ou, titulo, titulo_com, Bloco, Tabela,
+};
 use rusqlite::{params, types::Value as Valor};
 
 static SEGURADORA: Entidade = Entidade {
@@ -42,14 +45,12 @@ static LISTA: [Cad; 4] = [
 
 pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
     if r.is_empty() {
-        let m = html! {
-            h1 { "Cadastros" }
-            div class="cartoes" {
-                @for (u, t, ..) in &LISTA { a class="cartao" href=(format!("/cadastros/{u}")) { h2 { (t) } } }
-                a class="cartao" href="/cadastros/cep" { h2 { "Consulta de CEP" } }
-            }
-        };
-        return tela("Cadastros", "/cadastros", m);
+        let cartoes = LISTA
+            .iter()
+            .map(|(u, t, ..)| cartao(*t, format!("/cadastros/{u}")))
+            .chain([cartao("Consulta de CEP", "/cadastros/cep")])
+            .collect();
+        return tela("Cadastros", "/cadastros", vec![titulo("Cadastros"), Bloco::Cartoes(cartoes)]);
     }
     if r == ["cep"] {
         return cep(a, p);
@@ -78,7 +79,7 @@ pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
 }
 
 fn lista(a: &App, p: &Pedido, cad: &Cad) -> R {
-    let (u, titulo, e, extra, uso) = cad;
+    let (u, nome_lista, e, extra, uso) = cad;
     let q = p.q.get("q");
     let pag = p.q.i("p").unwrap_or(1).max(1);
     let f = format!("%{}%", normalizar(q));
@@ -94,16 +95,27 @@ fn lista(a: &App, p: &Pedido, cad: &Cad) -> R {
     let l: Vec<(i64, String, String, i64)> = st
         .query_map(params![f, PAGINA, (pag - 1) * PAGINA], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
-    let m = html! {
-        div class="topo" { h1 { (titulo) } a class="botao principal" href=(format!("/cadastros/{u}/novo")) accesskey="n" { "Adicionar" } }
-        form class="filtros" { div class="largo" { label for="q" { "Procurar" } input id="q" name="q" value=(q) autofocus; } button class="principal" { "Procurar" } }
-        table {
-            thead { tr { th { "Nome" } th { (if *extra == "id" { "Código" } else { "Telefone" }) } @if uso.is_some() { th class="n" { "Apólices" } } } }
-            tbody { @for (i, n, x, k) in &l { tr { td { a href=(format!("/cadastros/{u}/{i}")) { (n) } } td { (x) } @if uso.is_some() { td class="n" { (k) } } } } }
-        }
-        (paginas(&p.q, pag, total))
-    };
-    tela(*titulo, "/cadastros", m)
+    let mut colunas = vec![col("Nome"), col(if *extra == "id" { "Código" } else { "Telefone" })];
+    if uso.is_some() {
+        colunas.push(col_num("Apólices"));
+    }
+    let linhas = l
+        .iter()
+        .map(|(i, n, x, k)| {
+            let mut c = vec![link(n, format!("/cadastros/{u}/{i}")).into(), x.into()];
+            if uso.is_some() {
+                c.push(k.to_string().into());
+            }
+            c
+        })
+        .collect();
+    let m = vec![
+        titulo_com(*nome_lista, vec![botao("Adicionar", format!("/cadastros/{u}/novo")).principal().tecla('n')]),
+        filtros(vec![entrada("q", "Procurar", q).largura(4).foco(true)], "Procurar").into(),
+        tabela_ou(Tabela::new(colunas, linhas), "Nada cadastrado."),
+        paginas(&format!("/cadastros/{u}"), &p.q, pag, total),
+    ];
+    tela(*nome_lista, "/cadastros", m)
 }
 
 fn editar(a: &mut App, p: &Pedido, cad: &Cad, id: Option<i64>) -> R {
@@ -136,11 +148,11 @@ fn editar(a: &mut App, p: &Pedido, cad: &Cad, id: Option<i64>) -> R {
             None => return Ok(Saida::NaoAchei),
         }
     }
-    let m = html! {
-        h1 { (if id.is_some() { "Editar " } else { "Adicionar " }) (e.nome) }
-        (cadastro::formulario(&a.c, e, &f, &erros, &voltar)?)
-        @if let Some(i) = id { (acao(&format!("/cadastros/{u}/{i}/excluir"), "Excluir", "perigo")) }
-    };
+    let mut m = vec![titulo(format!("{}{}", if id.is_some() { "Editar " } else { "Adicionar " }, e.nome))];
+    m.extend(cadastro::formulario(&a.c, e, &f, &erros, &voltar)?);
+    if let Some(i) = id {
+        m.push(Bloco::Botoes(vec![acao("Excluir", format!("/cadastros/{u}/{i}/excluir")).perigo()]));
+    }
     tela(e.nome, "/cadastros", m)
 }
 
@@ -159,13 +171,21 @@ fn cep(a: &App, p: &Pedido) -> R {
         ))?;
         l = st.query_map([v], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
     }
-    let m = html! {
-        h1 { "Consulta de CEP" }
-        p class="fraco" { "Base que acompanhava o SICS (2012): cidades, agências e grandes usuários. Ela não traz ruas." }
-        form class="filtros" { div class="largo" { label for="q" { "Cidade, órgão ou começo do CEP" } input id="q" name="q" value=(q) autofocus; } button class="principal" { "Procurar" } }
-        @if !q.is_empty() && l.is_empty() { p class="cartao" { "Nada encontrado." } }
-        @if !l.is_empty() { table { thead { tr { th { "Nome" } th { "Estado" } th { "CEP" } th { "Tipo" } } }
-            tbody { @for (n, u, c, t) in &l { tr { td { (n) } td { (u) } td class="d" { (if c.is_empty() { "CEP por rua".to_string() } else { fmt_cep(c) }) } td { (t) } } } } } }
-    };
+    let mut m = vec![
+        titulo("Consulta de CEP"),
+        nota("Base que acompanhava o SICS (2012): cidades, agências e grandes usuários. Ela não traz ruas."),
+        filtros(vec![entrada("q", "Cidade, órgão ou começo do CEP", q).largura(4).foco(true)], "Procurar").into(),
+    ];
+    if !q.is_empty() {
+        let linhas = l
+            .iter()
+            .map(|(n, u, c, t)| {
+                let cep = if c.is_empty() { "CEP por rua".to_string() } else { fmt_cep(c) };
+                vec![n.into(), u.into(), cep.into(), t.into()]
+            })
+            .collect();
+        let colunas = vec![col("Nome"), col_fixa("Estado"), col_fixa("CEP"), col("Tipo")];
+        m.push(tabela_ou(Tabela::new(colunas, linhas), "Nada encontrado."));
+    }
     tela("Consulta de CEP", "/cadastros", m)
 }

@@ -1,7 +1,7 @@
-use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
-use crate::{auth, banco, importar, Res};
+use crate::pedido::Pedido;
+use crate::vista::{botao, botao_linha, entrada, formulario, nota, paragrafo, secao, t, titulo, Bloco, Entrada, Estilo};
+use crate::{auth, banco, importar, texto, Res};
 use std::path::PathBuf;
 
 pub fn rota(a: &mut App, p: &Pedido, r: &[&str], usuario: &str) -> R {
@@ -78,47 +78,82 @@ fn copias(a: &App) -> Vec<PathBuf> {
 fn inicio(a: &App, usuario: &str) -> R {
     let mut st = a.c.prepare_cached("SELECT id,nome FROM usuarios ORDER BY nome")?;
     let us: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    let senha = |id: &str, r: &str| html! { p { label for=(id) { (r) } input id=(id) name=(id) type="password"; } };
     let c = copias(a);
-    let m = html! {
-        h1 { "Configurações" }
-        div class="duas" {
-            section class="cartao" {
-                h2 { "Cópia de segurança" }
-                p { "O SicsOpen guarda uma cópia por dia de uso, das últimas sete. Faça também uma cópia num pendrive: ela contém dados dos clientes, guarde com cuidado." }
-                form method="post" action="/config/copia" {
-                    label for="destino" { "Salvar em" }
-                    select id="destino" name="destino" { @for d in destinos(a) { option value=(d.display()) { (d.display()) } } }
-                    div class="botoes" { button class="principal" { "Fazer cópia agora" } }
-                }
-                @if !c.is_empty() {
-                    h2 { "Voltar a uma cópia" }
-                    form method="post" action="/config/restaurar" {
-                        label for="arquivo" { "Cópia" }
-                        select id="arquivo" name="arquivo" { @for d in &c { option value=(d.display()) { (d.display()) } } }
-                        p { label for="certeza" { "Os dados atuais serão trocados pelos da cópia (e guardados antes). Marque para confirmar:" } input id="certeza" name="certeza" type="checkbox" value="1"; }
-                        button class="perigo" { "Restaurar" }
-                    }
-                }
-                h2 { "Dados do SICS antigo" }
-                a class="botao" href="/config/importar" { "Trazer dados do SICS" }
-            }
-            section class="cartao" {
-                h2 { "Trocar minha senha (" (usuario) ")" }
-                form method="post" action="/config/senha" { (senha("atual", "Senha atual")) (senha("nova", "Nova senha")) (senha("repetida", "Repita a nova senha")) button class="principal" { "Trocar senha" } }
-                h2 { "Usuários" }
-                @for (i, n) in &us { p { (n) " " @if n != usuario { (acao(&format!("/config/usuarios/{i}/excluir"), "excluir", "pequeno perigo")) } @else { span class="fraco" { "(você)" } } } }
-                details { summary { "Adicionar usuário" }
-                    form method="post" action="/config/usuarios" {
-                        p { label for="nome" { "Nome" } input id="nome" name="nome"; }
-                        p { label for="s1" { "Senha" } input id="s1" name="senha" type="password"; }
-                        p { label for="s2" { "Repita a senha" } input id="s2" name="repetida" type="password"; }
-                        button { "Adicionar" } } }
-            }
-        }
-        p class="fraco" { "SicsOpen " (env!("CARGO_PKG_VERSION")) " · programa livre (MIT) · dados em " (a.dir.display()) }
-    };
+    let copias_legiveis = |v: &[PathBuf]| v.iter().map(|d| (d.display().to_string(), rotulo_copia(d))).collect::<Vec<_>>();
+    let pastas = |v: &[PathBuf]| v.iter().map(|d| (d.display().to_string(), d.display().to_string())).collect::<Vec<_>>();
+    let senha = |id: &str, r: &str| entrada(id, r, "").tipo(Entrada::Senha).largura(6);
+
+    let mut copia = vec![
+        secao("Cópia de segurança"),
+        paragrafo(vec![t(
+            "O SicsOpen guarda uma cópia por dia de uso, das últimas sete. Faça também uma cópia num pendrive: ela contém dados dos clientes, guarde com cuidado.",
+        )]),
+    ];
+    let destinos = destinos(a);
+    let destino = destinos.first().map(|d| d.display().to_string()).unwrap_or_default();
+    copia.push(
+        formulario(
+            "/config/copia",
+            vec![entrada("destino", "Salvar em", destino).opcoes(pastas(&destinos)).largura(6)],
+            "Fazer cópia agora",
+        )
+        .into(),
+    );
+    if let Some(primeira) = c.first() {
+        copia.push(secao("Voltar a uma cópia"));
+        copia.push(nota("Os dados atuais serão trocados pelos da cópia (e guardados antes)."));
+        let campos = vec![
+            entrada("arquivo", "Cópia", primeira.display().to_string()).opcoes(copias_legiveis(&c)).largura(6),
+            entrada("certeza", "Confirmo a troca", "").tipo(Entrada::Marca).largura(6),
+        ];
+        let mut form = formulario("/config/restaurar", campos, "Restaurar");
+        form.estilo = Estilo::Perigo;
+        copia.push(form.into());
+    }
+    copia.push(secao("Dados do SICS antigo"));
+    copia.push(Bloco::Botoes(vec![botao("Trazer dados do SICS", "/config/importar")]));
+
+    let trocar = vec![senha("atual", "Senha atual"), senha("nova", "Nova senha"), senha("repetida", "Repita a nova senha")];
+    let mut contas = vec![
+        secao(format!("Trocar minha senha ({usuario})")),
+        formulario("/config/senha", trocar, "Trocar senha").into(),
+        secao("Usuários"),
+    ];
+    contas.extend(us.iter().map(|(i, n)| {
+        let fim = if n != usuario { botao_linha("excluir", format!("/config/usuarios/{i}/excluir")) } else { t("(você)").fraco() };
+        paragrafo(vec![t(n), fim])
+    }));
+    let novo = vec![entrada("nome", "Nome", "").largura(6), senha("senha", "Senha"), senha("repetida", "Repita a senha")];
+    contas.push(Bloco::Recolhivel {
+        titulo: "Adicionar usuário".into(),
+        aberto: false,
+        blocos: vec![formulario("/config/usuarios", novo, "Adicionar").into()],
+    });
+    let m = vec![
+        titulo("Configurações"),
+        Bloco::Colunas(vec![vec![Bloco::Quadro(copia)], vec![Bloco::Quadro(contas)]]),
+        nota(format!("SicsOpen {} · programa livre (MIT) · dados em {}", env!("CARGO_PKG_VERSION"), a.dir.display())),
+    ];
     tela("Configurações", "/config", m)
+}
+
+/// `25/12/2026 14:30 — manual (pasta)`: o caminho inteiro não cabe na lista.
+fn rotulo_copia(p: &std::path::Path) -> String {
+    let nome = p.file_stem().unwrap_or_default().to_string_lossy();
+    let pasta = p.parent().and_then(|d| d.file_name()).unwrap_or_default().to_string_lossy();
+    let (tipo, resto) = [("auto-", "automática"), ("SicsOpen_", "manual"), ("antes-de-restaurar-", "antes de restaurar")]
+        .iter()
+        .find_map(|(prefixo, tipo)| nome.strip_prefix(prefixo).map(|r| (*tipo, r)))
+        .unwrap_or(("cópia", &nome));
+    let d: String = texto::digitos(resto);
+    let quando = match (d.get(..4), d.get(4..6), d.get(6..8)) {
+        (Some(a), Some(m), Some(dia)) => {
+            let hora = d.get(8..12).map_or(String::new(), |h| format!(" {}:{}", &h[..2], &h[2..]));
+            format!("{dia}/{m}/{a}{hora}")
+        }
+        _ => nome.to_string(),
+    };
+    format!("{quando} — {tipo} ({pasta})")
 }
 
 fn restaurar(a: &mut App, p: &Pedido) -> R {
@@ -171,21 +206,32 @@ fn trazer(a: &mut App, p: &Pedido) -> R {
             a.avisar(false, "Marque a confirmação: os dados atuais serão substituídos.");
         } else {
             let dir = a.dir.clone();
-            match trocar_banco(a, |_| importar::importar(&[PathBuf::from(&pasta)], &dir, true, &mut |_| {})) {
+            let mut andamento = std::mem::replace(&mut a.progresso, Box::new(|_: &str| {}));
+            let feito = trocar_banco(a, |_| importar::importar(&[PathBuf::from(&pasta)], &dir, true, &mut |m: &str| andamento(m)));
+            a.progresso = andamento;
+            match feito {
                 Ok(r) => return ir(format!("Pronto: {} clientes e {} apólices de {} bancos.", r.clientes, r.seguros, r.fontes.len()), "/"),
                 Err(e) => a.avisar(false, e.0),
             }
         }
     }
-    let m = html! {
-        form method="post" class="cartao" {
-            h1 { "Trazer dados do SICS antigo" }
-            p { "O SicsOpen procura nessa pasta (e dentro dela) todos os bancos do SICS (sicsw03.mdb), da Azul Seguros e a base de CEP. As versões são unidas: nada que foi apagado com o tempo se perde." }
-            p { label for="pasta" { "Pasta" } input id="pasta" name="pasta" value=(p.f.get("pasta")) placeholder="/home/usuario/Documentos/SicsWin" autofocus; }
-            @if tem { p { label for="certeza" { "Já existem dados. Eles serão guardados numa cópia e SUBSTITUÍDOS. Marque para confirmar:" } input id="certeza" name="certeza" type="checkbox" value="1"; } }
-            p class="fraco" { "Pode levar um minuto. Aguarde a próxima tela." }
-            div class="botoes" { button class="principal" { "Trazer dados" } a class="botao" href="/config" { "Cancelar" } }
-        }
-    };
+    let mut campos = vec![entrada("pasta", "Pasta", p.f.get("pasta"))
+        .tipo(Entrada::Pasta)
+        .dica("/home/usuario/Documentos/SicsWin")
+        .largura(6)
+        .foco(true)];
+    if tem {
+        campos.push(entrada("certeza", "Confirmo: guardar uma cópia e SUBSTITUIR os dados atuais", "").tipo(Entrada::Marca).largura(6));
+    }
+    let mut form = formulario("/config/importar", campos, "Trazer dados");
+    form.botoes = vec![botao("Cancelar", "/config")];
+    let m = vec![Bloco::Quadro(vec![
+        titulo("Trazer dados do SICS antigo"),
+        paragrafo(vec![t(
+            "O SicsOpen procura nessa pasta (e dentro dela) todos os bancos do SICS (sicsw03.mdb), da Azul Seguros e a base de CEP. As versões são unidas: nada que foi apagado com o tempo se perde.",
+        )]),
+        form.into(),
+        nota("Pode levar um minuto. Aguarde a próxima tela."),
+    ])];
     tela("Trazer dados do SICS", "/config", m)
 }

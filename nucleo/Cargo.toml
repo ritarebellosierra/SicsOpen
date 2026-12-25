@@ -1,6 +1,6 @@
 [package]
 name = "sicsopen-nucleo"
-description = "Núcleo do SicsOpen: dados, regras de negócio, importação do legado e telas"
+description = "Núcleo do SicsOpen: dados, regras de negócio, importação do legado e conteúdo das telas"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,5 +10,4 @@ repository.workspace = true
 argon2 = "0.5"
 getrandom = "0.3"
 jetdb = "0.4"
-maud = "0.27"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }

@@ -1,19 +1,16 @@
 use super::seguros::SEGURADORAS;
 use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::Pedido;
 use crate::texto::{fmt_data, fmt_decimal, fmt_reais, ler_data, normalizar};
+use crate::vista::{
+    botao_linha, col, col_fixa, col_num, entrada, filtros, link, paragrafo, selo, t, tabela_ou, titulo, Bloco, Campo, Celula, Cor, Tabela,
+};
 use crate::Res;
 use rusqlite::{params, params_from_iter, types::Value as Valor};
 
-fn abas(atual: &str) -> Markup {
-    html! {
-        div class="botoes nao-imprime" {
-            a class=(if atual == "parcelas" { "botao principal" } else { "botao" }) href="/parcelas" { "Parcelas" }
-            a class=(if atual == "comissoes" { "botao principal" } else { "botao" }) href="/comissoes" { "Comissões" }
-            a class=(if atual == "lotes" { "botao principal" } else { "botao" }) href="/comissoes/lotes" { "Lotes de comissão" }
-        }
-    }
+fn abas_financeiro(atual: &str) -> Bloco {
+    abas(atual, &[("Parcelas", "/parcelas"), ("Comissões", "/comissoes"), ("Lotes de comissão", "/comissoes/lotes")])
 }
 
 struct P {
@@ -31,7 +28,7 @@ struct P {
     legado: Option<String>,
 }
 
-pub fn tabela_parcelas(a: &App, cond: &str, v: &[Valor], ordem: &str, limite: i64, salto: i64, com_cliente: bool) -> Res<Markup> {
+pub fn tabela_parcelas(a: &App, cond: &str, v: &[Valor], ordem: &str, limite: i64, salto: i64, com_cliente: bool) -> Res<Bloco> {
     let mut st = a.c.prepare_cached(&format!(
         "SELECT p.id,s.id,c.nome,p.numero,p.vencimento,p.valor_c,p.meio||CASE WHEN p.meio<>'' AND p.documento<>'' THEN ' · ' ELSE '' END||p.documento,
            p.pago_em,p.comissao_prevista_c,p.comissao_recebida_c,p.comissao_em,p.situacao_legado
@@ -55,29 +52,48 @@ pub fn tabela_parcelas(a: &App, cond: &str, v: &[Valor], ordem: &str, limite: i6
             })
         })?
         .collect::<Result<_, _>>()?;
-    Ok(html! {
-        @if l.is_empty() { p class="cartao fraco" { "Nenhuma parcela." } }
-        @else { div class="rolagem" { table {
-            thead { tr { @if com_cliente { th { "Cliente" } } th class="n" { "Nº" } th { "Vencimento" } th class="n" { "Valor" } th { "Pagamento" } th { "Situação" } th class="n" { "Comissão prevista" } th class="n" { "Recebida" } } }
-            tbody { @for x in &l { tr {
-                @if com_cliente { td { a href=(format!("/seguros/{}", x.seg)) { (x.cliente) } } }
-                td class="n" { a href=(format!("/seguros/{}/parcelas/{}", x.seg, x.id)) { (x.numero) } }
-                td class="d" { (fmt_data(&x.venc)) }
-                td class="n" { (fmt_reais(x.valor)) }
-                td { (x.meio) }
-                td class="d" {
-                    @if !x.pago.is_empty() { span class="selo ok" { "paga " (fmt_data(&x.pago)) } }
-                    @else if let Some(l) = &x.legado { span class="selo" title="O SICS não deixa claro se foi paga" { "histórico" @if !l.is_empty() && l != "0" { " (cód. " (l) ")" } } }
-                    @else {
-                        @if x.venc < a.hoje { span class="selo ruim" { "atrasada" } } @else { span class="selo alerta" { "a vencer" } }
-                        " " span class="nao-imprime" { (acao(&format!("/parcelas/{}/pagar", x.id), "Dar baixa", "pequeno")) }
-                    }
-                }
-                td class="n" { (reais(x.com_prev)) }
-                td class="n" { (reais(x.com_rec)) @if !x.com_em.is_empty() { br; span class="fraco" { (fmt_data(&x.com_em)) } } }
-            } } }
-        } } }
-    })
+    let mut colunas = vec![
+        col_num("Nº"),
+        col_fixa("Vencimento"),
+        col_num("Valor"),
+        col("Pagamento"),
+        col("Situação"),
+        col_num("Comissão prevista"),
+        col_num("Recebida"),
+    ];
+    if com_cliente {
+        colunas.insert(0, col("Cliente"));
+    }
+    let linhas = l
+        .iter()
+        .map(|x| {
+            let situacao = if !x.pago.is_empty() {
+                vec![selo(format!("paga {}", fmt_data(&x.pago)), Cor::Ok)]
+            } else if let Some(l) = &x.legado {
+                // O SICS não deixa claro se foi paga.
+                let cod = if l.is_empty() || l == "0" { String::new() } else { format!(" (cód. {l})") };
+                vec![selo(format!("histórico{cod}"), Cor::Neutra)]
+            } else {
+                let prazo = if x.venc < a.hoje { selo("atrasada", Cor::Ruim) } else { selo("a vencer", Cor::Alerta) };
+                vec![prazo, botao_linha("Dar baixa", format!("/parcelas/{}/pagar", x.id))]
+            };
+            let recebida = if x.com_em.is_empty() { t("") } else { t(fmt_data(&x.com_em)).fraco() };
+            let mut c: Vec<Celula> = vec![
+                link(x.numero.to_string(), format!("/seguros/{}/parcelas/{}", x.seg, x.id)).into(),
+                fmt_data(&x.venc).into(),
+                fmt_reais(x.valor).into(),
+                (&x.meio).into(),
+                Celula::de(vec![situacao]),
+                reais(x.com_prev).into(),
+                Celula::de(vec![vec![t(reais(x.com_rec))], vec![recebida]]),
+            ];
+            if com_cliente {
+                c.insert(0, link(&x.cliente, format!("/seguros/{}", x.seg)).into());
+            }
+            c
+        })
+        .collect();
+    Ok(tabela_ou(Tabela::new(colunas, linhas), "Nenhuma parcela."))
 }
 
 /// Datas `de`/`ate` do filtro em ISO; avisa se inválidas.
@@ -93,11 +109,8 @@ pub fn periodo(a: &mut App, p: &Pedido) -> (Option<String>, Option<String>) {
     (ler("de"), ler("ate"))
 }
 
-pub fn filtro_periodo(p: &Pedido) -> Markup {
-    html! {
-        div { label for="de" { "De" } input id="de" name="de" size="10" placeholder="dd/mm/aaaa" value=(p.q.get("de")); }
-        div { label for="ate" { "até" } input id="ate" name="ate" size="10" placeholder="dd/mm/aaaa" value=(p.q.get("ate")); }
-    }
+pub fn filtro_periodo(p: &Pedido) -> [Campo; 2] {
+    [("de", "De"), ("ate", "até")].map(|(n, r)| entrada(n, r, p.q.get(n)).dica("dd/mm/aaaa").largura(1))
 }
 
 pub fn parcelas(a: &mut App, p: &Pedido, r: &[&str]) -> R {
@@ -146,18 +159,19 @@ pub fn parcelas(a: &mut App, p: &Pedido, r: &[&str]) -> R {
     )?;
     let pag = p.q.i("p").unwrap_or(1).max(1);
     let ordem = if matches!(sit, "abertas" | "atrasadas") { "p.vencimento,p.id" } else { "p.vencimento DESC,p.id DESC" };
-    let t = tabela_parcelas(a, &cond, &v, ordem, PAGINA, (pag - 1) * PAGINA, true)?;
-    let m = html! {
-        h1 { "Financeiro" } (abas("parcelas"))
-        form class="filtros" {
-            div { label for="situacao" { "Situação" } select id="situacao" name="situacao" {
-                @for (i, n) in [("", "Todas"), ("abertas", "Em aberto"), ("atrasadas", "Atrasadas"), ("pagas", "Pagas"), ("comissao", "Comissão a receber")] { option value=(i) selected[sit == i] { (n) } } } }
-            (filtro_periodo(p))
-            button class="principal" { "Filtrar" }
-        }
-        p { "Total das parcelas: " strong { (fmt_reais(soma)) } " · comissão prevista: " strong { (fmt_reais(com)) } }
-        (t) (paginas(&p.q, pag, n))
-    };
+    let resultado = tabela_parcelas(a, &cond, &v, ordem, PAGINA, (pag - 1) * PAGINA, true)?;
+    let situacoes =
+        [("", "Todas"), ("abertas", "Em aberto"), ("atrasadas", "Atrasadas"), ("pagas", "Pagas"), ("comissao", "Comissão a receber")];
+    let mut campos = vec![entrada("situacao", "Situação", sit).opcoes(situacoes)];
+    campos.extend(filtro_periodo(p));
+    let m = vec![
+        titulo("Financeiro"),
+        abas_financeiro("/parcelas"),
+        filtros(campos, "Filtrar").into(),
+        paragrafo(vec![t("Total das parcelas:"), t(fmt_reais(soma)).forte(), t("· comissão prevista:"), t(fmt_reais(com)).forte()]),
+        resultado,
+        paginas("/parcelas", &p.q, pag, n),
+    ];
     tela("Financeiro", "/parcelas", m)
 }
 
@@ -194,15 +208,14 @@ pub fn comissoes(a: &mut App, p: &Pedido, r: &[&str]) -> R {
         let v = st.query_map([], |r| r.get::<_, i64>(0).map(|x| x.to_string()))?.collect::<Result<_, _>>()?;
         v
     };
-    let filtros = html! {
-        form class="filtros" {
-            @if !lotes { div class="largo" { label for="q" { "Segurado ou documento" } input id="q" name="q" value=(q); } }
-            div { label for="cia" { "Seguradora" } select id="cia" name="cia" { option value="" { "Todas" }
-                @for (i, n) in cias.iter().filter(|x| usadas.contains(&x.0)) { option value=(i) selected[p.q.get("cia") == i] { (n) } } } }
-            (filtro_periodo(p))
-            button class="principal" { "Filtrar" }
-        }
-    };
+    let mut campos = Vec::new();
+    if !lotes {
+        campos.push(entrada("q", "Segurado ou documento", q).largura(3).foco(true));
+    }
+    let opcoes = cias.into_iter().filter(|x| usadas.contains(&x.0));
+    campos.push(entrada("cia", "Seguradora", p.q.get("cia")).opcoes(std::iter::once((String::new(), "Todas".to_string())).chain(opcoes)));
+    campos.extend(filtro_periodo(p));
+    let form: Bloco = filtros(campos, "Filtrar").into();
     if lotes {
         let (n, bruto, liq): (i64, i64, i64) = a.c.query_row(
             &format!("SELECT count(*),coalesce(sum(bruto_c),0),coalesce(sum(liquido_c),0) FROM lotes_comissao x WHERE {cond}"),
@@ -217,13 +230,21 @@ pub fn comissoes(a: &mut App, p: &Pedido, r: &[&str]) -> R {
         let l: Vec<L> = st
             .query_map(params_from_iter(&v), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
             .collect::<Result<_, _>>()?;
-        let m = html! {
-            h1 { "Financeiro" } (abas("lotes")) (filtros)
-            p { "Bruto: " strong { (fmt_reais(bruto)) } " · líquido informado: " strong { (fmt_reais(liq)) } }
-            table { thead { tr { th { "Data" } th { "Lote" } th { "Seguradora" } th class="n" { "Bruto" } th class="n" { "IR" } th class="n" { "Líquido" } } }
-                tbody { @for (d, lt, g, b, i, li) in &l { tr { td class="d" { (fmt_data(d)) } td { (lt) } td { (g) } td class="n" { (reais(*b)) } td class="n" { (reais(*i)) } td class="n" { (reais(*li)) } } } } }
-            (paginas(&p.q, pag, n))
-        };
+        let linhas = l
+            .iter()
+            .map(|(d, lt, g, b, i, li)| {
+                vec![fmt_data(d).into(), lt.into(), g.into(), reais(*b).into(), reais(*i).into(), reais(*li).into()]
+            })
+            .collect();
+        let colunas = vec![col_fixa("Data"), col("Lote"), col("Seguradora"), col_num("Bruto"), col_num("IR"), col_num("Líquido")];
+        let m = vec![
+            titulo("Financeiro"),
+            abas_financeiro("/comissoes/lotes"),
+            form,
+            paragrafo(vec![t("Bruto:"), t(fmt_reais(bruto)).forte(), t("· líquido informado:"), t(fmt_reais(liq)).forte()]),
+            tabela_ou(Tabela::new(colunas, linhas), "Nenhum lote."),
+            paginas("/comissoes/lotes", &p.q, pag, n),
+        ];
         return tela("Lotes de comissão", "/parcelas", m);
     }
     let (n, soma): (i64, i64) =
@@ -240,18 +261,42 @@ pub fn comissoes(a: &mut App, p: &Pedido, r: &[&str]) -> R {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
         })?
         .collect::<Result<_, _>>()?;
-    let m = html! {
-        h1 { "Financeiro" } (abas("comissoes")) (filtros)
-        p { "Total de comissões: " strong { (fmt_reais(soma)) } }
-        div class="rolagem" { table {
-            thead { tr { th { "Data" } th { "Segurado" } th { "Seguradora" } th { "Documento" } th class="n" { "Parc." } th class="n" { "Prêmio" } th class="n" { "%" } th class="n" { "Comissão" } } }
-            tbody { @for (d, s, g, doc, pa, pr, pc, va, seg) in &l { tr {
-                td class="d" { (fmt_data(d)) }
-                td { @if let Some(i) = seg { a href=(format!("/seguros/{i}")) { (s) } } @else { (s) } }
-                td { (g) } td class="d" { (doc) } td class="n" { (pa) } td class="n" { (reais(*pr)) } td class="n" { (fmt_decimal(*pc)) } td class="n" { (fmt_reais(*va)) }
-            } } }
-        } }
-        (paginas(&p.q, pag, n))
-    };
+    let linhas = l
+        .iter()
+        .map(|(d, s, g, doc, pa, pr, pc, va, seg)| {
+            let segurado = match seg {
+                Some(i) => link(s, format!("/seguros/{i}")),
+                None => t(s),
+            };
+            vec![
+                fmt_data(d).into(),
+                segurado.into(),
+                g.into(),
+                doc.into(),
+                pa.to_string().into(),
+                reais(*pr).into(),
+                fmt_decimal(*pc).into(),
+                fmt_reais(*va).into(),
+            ]
+        })
+        .collect();
+    let colunas = vec![
+        col_fixa("Data"),
+        col("Segurado"),
+        col("Seguradora"),
+        col_fixa("Documento"),
+        col_num("Parc."),
+        col_num("Prêmio"),
+        col_num("%"),
+        col_num("Comissão"),
+    ];
+    let m = vec![
+        titulo("Financeiro"),
+        abas_financeiro("/comissoes"),
+        form,
+        paragrafo(vec![t("Total de comissões:"), t(fmt_reais(soma)).forte()]),
+        tabela_ou(Tabela::new(colunas, linhas), "Nenhuma comissão."),
+        paginas("/comissoes", &p.q, pag, n),
+    ];
     tela("Comissões", "/parcelas", m)
 }

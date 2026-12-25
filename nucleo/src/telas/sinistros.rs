@@ -1,8 +1,9 @@
 use super::cadastro::{self, campo, exigido, Entidade, Tipo};
 use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::Pedido;
 use crate::texto::fmt_data;
+use crate::vista::{acao, col, col_fixa, col_num, link, nota, paragrafo, t, tabela_ou, titulo, Bloco, Tabela};
 use rusqlite::{types::Value as Valor, OptionalExtension};
 
 static SINISTRO: Entidade = Entidade {
@@ -62,18 +63,20 @@ fn lista(a: &App, p: &Pedido) -> R {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
         })?
         .collect::<Result<_, _>>()?;
-    let m = html! {
-        h1 { "Sinistros" }
-        p class="fraco" { "Para registrar um sinistro, abra a apólice e use “Avisar sinistro”." }
-        @if l.is_empty() { p class="cartao" { "Nenhum sinistro." } }
-        @else { table {
-            thead { tr { th { "Ocorrência" } th { "Segurado" } th { "Objeto" } th { "Seguradora" } th { "Nº" } th class="n" { "Indenizado" } th { "Situação" } } }
-            tbody { @for (i, d, c, o, g, n, v, s) in &l { tr {
-                td class="d" { a href=(format!("/sinistros/{i}")) { (fmt_data(d)) } } td { (c) } td { (o) } td { (g) } td { (n) } td class="n" { (reais(*v)) } td { (s) }
-            } } }
-        } }
-        (paginas(&p.q, pag, total))
-    };
+    let linhas = l
+        .iter()
+        .map(|(i, d, c, o, g, n, v, s)| {
+            vec![link(fmt_data(d), format!("/sinistros/{i}")).into(), c.into(), o.into(), g.into(), n.into(), reais(*v).into(), s.into()]
+        })
+        .collect();
+    let colunas =
+        vec![col_fixa("Ocorrência"), col("Segurado"), col("Objeto"), col("Seguradora"), col("Nº"), col_num("Indenizado"), col("Situação")];
+    let m = vec![
+        titulo("Sinistros"),
+        nota("Para registrar um sinistro, abra a apólice e use “Avisar sinistro”."),
+        tabela_ou(Tabela::new(colunas, linhas), "Nenhum sinistro."),
+        paginas("/sinistros", &p.q, pag, total),
+    ];
     tela("Sinistros", "/sinistros", m)
 }
 
@@ -102,11 +105,10 @@ fn editar(a: &mut App, p: &Pedido, id: Option<i64>, seg: i64) -> R {
     } else {
         f.definir("aviso_em", fmt_data(&a.hoje));
     }
-    let m = html! {
-        h1 { "Sinistro" }
-        p { strong { (nome) } " · " a href=(voltar) { (apolice) } }
-        (cadastro::formulario(&a.c, &SINISTRO, &f, &erros, &voltar)?)
-        @if let Some(i) = id { (acao(&format!("/sinistros/{i}/excluir"), "Excluir", "perigo")) }
-    };
+    let mut m = vec![titulo("Sinistro"), paragrafo(vec![t(nome).forte(), t("·"), link(apolice, voltar.as_str())])];
+    m.extend(cadastro::formulario(&a.c, &SINISTRO, &f, &erros, &voltar)?);
+    if let Some(i) = id {
+        m.push(Bloco::Botoes(vec![acao("Excluir", format!("/sinistros/{i}/excluir")).perigo()]));
+    }
     tela("Sinistro", "/sinistros", m)
 }

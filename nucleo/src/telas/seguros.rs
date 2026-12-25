@@ -2,14 +2,24 @@ use super::cadastro::{self, campo, exigido, Entidade, Tipo};
 use super::clientes::{divergencias, nome as nome_cliente};
 use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::Pedido;
 use crate::texto::{self, fmt_data, fmt_decimal, ler_data, somar_meses};
+use crate::vista::{
+    acao, botao, col, col_fixa, col_num, entrada, filtros, link, nota, paragrafo, secao, secao_com, selo as etiqueta, t, tabela_ou, titulo,
+    Bloco, Celula, Cor, Tabela, Trecho,
+};
 use crate::Res;
 use rusqlite::{params, params_from_iter, types::Value as Valor, OptionalExtension};
 
-pub const SEGURADORAS: &str = "SELECT id,nome FROM seguradoras ORDER BY nome COLLATE NOCASE";
-pub const RAMOS: &str = "SELECT id,nome FROM ramos ORDER BY nome COLLATE NOCASE";
-const FORMAS: &str = "SELECT id,nome FROM formas_pagamento ORDER BY nome COLLATE NOCASE";
+// Mais usadas primeiro: as listas são longas.
+pub const SEGURADORAS: &str =
+    "SELECT g.id,g.nome FROM seguradoras g LEFT JOIN (SELECT seguradora_id k,count(*) n FROM seguros GROUP BY 1) u ON u.k=g.id \
+     ORDER BY coalesce(u.n,0) DESC,g.nome COLLATE NOCASE";
+pub const RAMOS: &str = "SELECT g.id,g.nome FROM ramos g LEFT JOIN (SELECT ramo_id k,count(*) n FROM seguros GROUP BY 1) u ON u.k=g.id \
+     ORDER BY coalesce(u.n,0) DESC,g.nome COLLATE NOCASE";
+const FORMAS: &str =
+    "SELECT g.id,g.nome FROM formas_pagamento g LEFT JOIN (SELECT forma_id k,count(*) n FROM seguros GROUP BY 1) u ON u.k=g.id \
+     ORDER BY coalesce(u.n,0) DESC,g.nome COLLATE NOCASE";
 const TIPOS: &[(&str, &str)] = &[("N", "Seguro novo"), ("R", "Renovação"), ("E", "Endosso")];
 
 static SEGURO: Entidade = Entidade {
@@ -157,12 +167,15 @@ pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
     }
 }
 
-pub fn selo(cancelado: bool, inicio: &str, termino: &str, hoje: &str) -> Markup {
-    html! {
-        @if cancelado { span class="selo ruim" { "cancelada" } }
-        @else if termino < hoje { span class="selo" { "encerrada" } }
-        @else if inicio > hoje { span class="selo alerta" { "futura" } }
-        @else { span class="selo ok" { "vigente" } }
+pub fn selo(cancelado: bool, inicio: &str, termino: &str, hoje: &str) -> Trecho {
+    if cancelado {
+        etiqueta("cancelada", Cor::Ruim)
+    } else if termino < hoje {
+        etiqueta("encerrada", Cor::Neutra)
+    } else if inicio > hoje {
+        etiqueta("futura", Cor::Alerta)
+    } else {
+        etiqueta("vigente", Cor::Ok)
     }
 }
 
@@ -182,7 +195,7 @@ struct Linha {
 }
 
 /// Tabela de apólices para uma condição sobre `s` (seguros) e `c` (clientes).
-pub fn tabela(a: &App, cond: &str, v: &[Valor], ordem: &str, limite: i64, salto: i64, com_cliente: bool) -> Res<Markup> {
+pub fn tabela(a: &App, cond: &str, v: &[Valor], ordem: &str, limite: i64, salto: i64, com_cliente: bool) -> Res<Bloco> {
     let mut st = a.c.prepare_cached(&format!(
         "SELECT s.id,c.id,c.nome,coalesce(r.nome,''),coalesce(g.nome,''),s.tipo,CASE WHEN s.apolice<>'' THEN s.apolice WHEN s.proposta<>'' THEN 'prop. '||s.proposta ELSE '' END,
           coalesce((SELECT descricao||CASE WHEN placa<>'' THEN ' · '||placa ELSE '' END FROM veiculos WHERE seguro_id=s.id ORDER BY item LIMIT 1),
@@ -209,21 +222,34 @@ pub fn tabela(a: &App, cond: &str, v: &[Valor], ordem: &str, limite: i64, salto:
             })
         })?
         .collect::<Result<_, _>>()?;
-    Ok(html! {
-        @if l.is_empty() { p class="cartao fraco" { "Nenhuma apólice." } }
-        @else { div class="rolagem" { table {
-            thead { tr { th { "Vigência" } @if com_cliente { th { "Cliente" } } th { "Ramo / seguradora" } th { "Apólice" } th { "Objeto" } th class="n" { "Prêmio" } th { "Situação" } } }
-            tbody { @for x in &l { tr {
-                td class="d" { a href=(format!("/seguros/{}", x.id)) { (fmt_data(&x.inicio)) } br; (fmt_data(&x.termino)) }
-                @if com_cliente { td { a href=(format!("/clientes/{}", x.cli)) { (x.cliente) } } }
-                td { (x.ramo) br; span class="fraco" { (x.cia) } }
-                td { (x.apolice) @if x.tipo == "E" { br; span class="selo" { "endosso" } } @else if x.tipo == "R" { br; span class="fraco" { "renovação" } } }
-                td { (x.objeto) }
-                td class="n" { (reais(x.premio)) }
-                td { (selo(x.cancelado, &x.inicio, &x.termino, &a.hoje)) }
-            } } }
-        } } }
-    })
+    let mut colunas =
+        vec![col_fixa("Vigência"), col("Ramo / seguradora"), col("Apólice"), col("Objeto"), col_num("Prêmio"), col_fixa("Situação")];
+    if com_cliente {
+        colunas.insert(1, col("Cliente"));
+    }
+    let linhas = l
+        .iter()
+        .map(|x| {
+            let tipo = match x.tipo.as_str() {
+                "E" => etiqueta("endosso", Cor::Neutra),
+                "R" => t("renovação").fraco(),
+                _ => t(""),
+            };
+            let mut c: Vec<Celula> = vec![
+                Celula::de(vec![vec![link(fmt_data(&x.inicio), format!("/seguros/{}", x.id))], vec![t(fmt_data(&x.termino))]]),
+                Celula::de(vec![vec![t(&x.ramo)], vec![t(&x.cia).fraco()]]),
+                Celula::de(vec![vec![t(&x.apolice)], vec![tipo]]),
+                (&x.objeto).into(),
+                reais(x.premio).into(),
+                selo(x.cancelado, &x.inicio, &x.termino, &a.hoje).into(),
+            ];
+            if com_cliente {
+                c.insert(1, link(&x.cliente, format!("/clientes/{}", x.cli)).into());
+            }
+            c
+        })
+        .collect();
+    Ok(tabela_ou(Tabela::new(colunas, linhas), "Nenhuma apólice."))
 }
 
 fn lista(a: &mut App, p: &Pedido) -> R {
@@ -270,36 +296,36 @@ fn lista(a: &mut App, p: &Pedido) -> R {
         .query_row(params_from_iter(&v), |r| Ok((r.get(0)?, r.get(1)?)))?;
     let pag = q.i("p").unwrap_or(1).max(1);
     let ordem = if sit == "renovar" { "s.termino,s.id" } else { "s.termino DESC,s.id DESC" };
-    let t = tabela(a, &cond, &v, ordem, PAGINA, (pag - 1) * PAGINA, true)?;
+    let resultado = tabela(a, &cond, &v, ordem, PAGINA, (pag - 1) * PAGINA, true)?;
     let ramos = cadastro::opcoes(&a.c, "SELECT id,nome FROM ramos WHERE id IN (SELECT ramo_id FROM seguros) ORDER BY nome")?;
     let cias = cadastro::opcoes(&a.c, "SELECT id,nome FROM seguradoras WHERE id IN (SELECT seguradora_id FROM seguros) ORDER BY nome")?;
     if invalida {
         a.avisar(false, "Data inválida no filtro. Use dia/mês/ano.");
     }
-    let lista = |id: &str, rot: &str, op: &[(String, String)]| {
-        html! {
-            div { label for=(id) { (rot) } select id=(id) name=(id) { option value="" { "Todos" } @for (i, n) in op { option value=(i) selected[q.get(id) == i] { (n) } } } }
-        }
+    let lista = |id: &str, rot: &str, op: Vec<(String, String)>| {
+        entrada(id, rot, q.get(id)).opcoes(std::iter::once((String::new(), "Todos".to_string())).chain(op))
     };
     let sits =
-        [("", "Todas"), ("vigentes", "Vigentes"), ("renovar", "A renovar"), ("encerradas", "Encerradas"), ("canceladas", "Canceladas")]
-            .map(|(a, b)| (a.to_string(), b.to_string()));
-    let m = html! {
-        h1 { "Apólices" }
-        form class="filtros" {
-            div class="largo" { label for="q" { "Cliente, nº da apólice, placa ou chassi" } input id="q" name="q" value=(texto_q) autofocus; }
-            div { label for="situacao" { "Situação" } select id="situacao" name="situacao" { @for (i, n) in &sits { option value=(i) selected[sit == i] { (n) } } } }
-            (lista("ramo", "Ramo", &ramos))
-            (lista("cia", "Seguradora", &cias))
-            div { label for="de" { "Vence de" } input id="de" name="de" class="num" size="10" placeholder="dd/mm/aaaa" value=(q.get("de")); }
-            div { label for="ate" { "até" } input id="ate" name="ate" class="num" size="10" placeholder="dd/mm/aaaa" value=(q.get("ate")); }
-            button class="principal" { "Filtrar" }
-            a class="botao" href="/seguros" { "Limpar" }
-        }
-        (t)
-        p class="fraco" { "Soma dos prêmios: " (texto::fmt_reais(soma)) }
-        (paginas(q, pag, total))
-    };
+        [("", "Todas"), ("vigentes", "Vigentes"), ("renovar", "A renovar"), ("encerradas", "Encerradas"), ("canceladas", "Canceladas")];
+    let mut form = filtros(
+        vec![
+            entrada("q", "Cliente, nº da apólice, placa ou chassi", texto_q).largura(3).foco(true),
+            entrada("situacao", "Situação", sit).opcoes(sits),
+            lista("ramo", "Ramo", ramos),
+            lista("cia", "Seguradora", cias),
+            entrada("de", "Vence de", q.get("de")).dica("dd/mm/aaaa").largura(1),
+            entrada("ate", "até", q.get("ate")).dica("dd/mm/aaaa").largura(1),
+        ],
+        "Filtrar",
+    );
+    form.botoes = vec![botao("Limpar", "/seguros")];
+    let m = vec![
+        titulo("Apólices"),
+        form.into(),
+        resultado,
+        nota(format!("Soma dos prêmios: {}", texto::fmt_reais(soma))),
+        paginas("/seguros", q, pag, total),
+    ];
     tela("Apólices", "/seguros", m)
 }
 
@@ -356,13 +382,17 @@ fn editar(a: &mut App, p: &Pedido, id: Option<i64>, cli: i64) -> R {
         f.definir("qt_parcelas", "1");
     }
     let nome = nome_cliente(a, cli)?.unwrap_or_default();
-    let t = if id.is_some() { "Editar apólice" } else { "Nova apólice" };
-    let m = html! {
-        h1 { (t) }
-        p { "Cliente: " strong { (nome) } " · " span class="fraco" { "Deixe o prêmio total vazio para calcular: (líquido + adicional + custo) + IOF." } }
-        (cadastro::formulario(&a.c, &SEGURO, &f, &erros, &voltar)?)
-    };
-    tela(t, "/seguros", m)
+    let cabecalho = if id.is_some() { "Editar apólice" } else { "Nova apólice" };
+    let mut m = vec![
+        titulo(cabecalho),
+        paragrafo(vec![
+            t("Cliente:"),
+            t(nome).forte(),
+            t("· Deixe o prêmio total vazio para calcular: (líquido + adicional + custo) + IOF.").fraco(),
+        ]),
+    ];
+    m.extend(cadastro::formulario(&a.c, &SEGURO, &f, &erros, &voltar)?);
+    tela(cabecalho, "/seguros", m)
 }
 
 /// Cria as parcelas mensais que faltam. A diferença de centavos vai na primeira.
@@ -481,11 +511,11 @@ fn item_filho(a: &mut App, p: &Pedido, seg: i64, e: &'static Entidade, item: &st
     } else if let Some(i) = id {
         f = cadastro::carregar(&a.c, e, i)?.unwrap_or_default();
     }
-    let m = html! {
-        h1 { (if id.is_some() { "Editar " } else { "Adicionar " }) (e.nome) }
-        (cadastro::formulario(&a.c, e, &f, &erros, &voltar)?)
-        @if let Some(i) = id { (acao(&format!("/seguros/{seg}/{}/{i}/excluir", e.tabela), "Excluir", "perigo")) }
-    };
+    let mut m = vec![titulo(format!("{}{}", if id.is_some() { "Editar " } else { "Adicionar " }, e.nome))];
+    m.extend(cadastro::formulario(&a.c, e, &f, &erros, &voltar)?);
+    if let Some(i) = id {
+        m.push(Bloco::Botoes(vec![acao("Excluir", format!("/seguros/{seg}/{}/{i}/excluir", e.tabela)).perigo()]));
+    }
     tela(e.nome, "/seguros", m)
 }
 
@@ -579,102 +609,137 @@ fn ver(a: &mut App, id: i64, cli: i64) -> R {
     let mut st = a.c.prepare_cached("SELECT id,ocorrencia,numero,situacao FROM sinistros WHERE seguro_id=?1 ORDER BY ocorrencia")?;
     let sin: Vec<(i64, String, String, String)> =
         st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
-    let outras = if s.cadeia.is_empty() {
-        html! {}
-    } else {
+    let mut outras = None;
+    if !s.cadeia.is_empty() {
         let n: i64 = a.c.query_row("SELECT count(*) FROM seguros WHERE cadeia=?1", [&s.cadeia], |r| r.get(0))?;
         if n > 1 {
-            let t = tabela(a, "s.cadeia=?1", &[Valor::Text(s.cadeia.clone())], "s.sequencia DESC,s.id DESC", 100, 0, false)?;
-            html! { details class="nao-imprime" { summary { "Histórico deste seguro: renovações e endossos (" (n) ")" } (t) } }
-        } else {
-            html! {}
+            let historico = tabela(a, "s.cadeia=?1", &[Valor::Text(s.cadeia.clone())], "s.sequencia DESC,s.id DESC", 100, 0, false)?;
+            outras = Some(Bloco::SoNaTela(vec![Bloco::Recolhivel {
+                titulo: format!("Histórico deste seguro: renovações e endossos ({n})"),
+                aberto: false,
+                blocos: vec![historico],
+            }]));
         }
-    };
-    let titulo = if s.ramo.is_empty() { "Apólice".to_string() } else { s.ramo.clone() };
-    let adicionar = |t: &str, r: &str| html! { a class="botao pequeno nao-imprime" href=(format!("{u}/{t}/novo")) { (r) } };
-    let m = html! {
-        div class="topo" {
-            h1 { (titulo) " " (selo(s.cancelado, &s.inicio, &s.termino, &a.hoje)) }
-            div class="botoes" {
-                (acao(&format!("{u}/renovar"), "Renovar", "principal"))
-                a class="botao" href=(format!("{u}/editar")) accesskey="e" { "Editar" }
-                a class="botao" href=(format!("/sinistros/novo?seguro={id}")) { "Avisar sinistro" }
-                (botao_imprimir())
-                a class="botao perigo" href=(format!("{u}/excluir")) { "Excluir" }
-            }
+    }
+    let nome_ramo = if s.ramo.is_empty() { "Apólice".to_string() } else { s.ramo.clone() };
+    let mut m = vec![Bloco::Titulo {
+        texto: nome_ramo.clone(),
+        selo: Some(selo(s.cancelado, &s.inicio, &s.termino, &a.hoje)),
+        botoes: vec![
+            acao("Renovar", format!("{u}/renovar")).principal(),
+            botao("Editar", format!("{u}/editar")).tecla('e'),
+            botao("Avisar sinistro", format!("/sinistros/novo?seguro={id}")),
+            botao_imprimir(),
+            botao("Excluir", format!("{u}/excluir")).perigo(),
+        ],
+    }];
+    let custos = [f.get("custo_c"), f.get("adicional_c")].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" + ");
+    let origem = if s.cod.is_empty() { s.fonte.clone() } else { format!("{} (código {})", s.fonte, s.cod) };
+    let dados = [
+        dado("Seguradora", &s.cia),
+        dado("Apólice", f.get("apolice")),
+        dado("Proposta", f.get("proposta")),
+        dado("Endosso", f.get("endosso")),
+        dado("Tipo", TIPOS.iter().find(|x| x.0 == f.get("tipo")).map_or("", |x| x.1)),
+        dado("Movimento", f.get("movimento")),
+        dado("Emissão", f.get("emissao")),
+        dado("Vigência", &format!("{} a {}", fmt_data(&s.inicio), fmt_data(&s.termino))),
+        dado("Prêmio líquido", f.get("premio_liquido_c")),
+        dado("Custo + adicional", &custos),
+        dado("IOF (%)", f.get("iof_pc")),
+        dado("Prêmio total", f.get("premio_total_c")),
+        dado("Comissão (%)", f.get("comissao_pc")),
+        dado("Pagamento", &format!("{} ({}x)", s.forma, f.get("qt_parcelas"))),
+        dado("Apólice anterior", &s.apolice_ant),
+        dado("Seguradora anterior", if s.cia_ant == s.cia { "" } else { &s.cia_ant }),
+        dado("SUSEP", f.get("susep")),
+        dado("Renovação", if f.get("nao_renovar") == "1" { "Não renovar" } else { "" }),
+        dado("Origem", &origem),
+    ];
+    let mut ficha = vec![
+        paragrafo(vec![t("Segurado:"), link(nome.as_str(), format!("/clientes/{cli}")).forte()]),
+        Bloco::Dados(dados.into_iter().flatten().collect()),
+    ];
+    if !f.get("obs").is_empty() {
+        ficha.push(secao("Observações"));
+        ficha.push(paragrafo(vec![t(f.get("obs"))]));
+    }
+    m.push(Bloco::Quadro(ficha));
+    for v in &veic {
+        let mut d = vec![
+            dado("Placa", &v.placa),
+            dado("Chassi", &v.chassi),
+            dado("Renavam", &v.renavam),
+            dado("Ano fab./modelo", if v.anos == "0/0" { "" } else { &v.anos }),
+            dado("Cor", &v.cor),
+            dado("Circula em", &v.cidade),
+            dado("Classe de bônus", &if v.bonus > 0 { v.bonus.to_string() } else { String::new() }),
+        ];
+        const VALORES: [&str; 8] =
+            ["Casco", "Danos materiais", "Danos corporais", "Danos morais", "APP morte", "APP invalidez", "Prêmio do item", "Franquia"];
+        d.extend(VALORES.iter().zip(v.v).map(|(r, x)| dado(r, &reais(x))));
+        let mut q = vec![
+            secao_com(v.desc.as_str(), vec![botao("Editar veículo", format!("{u}/veiculos/{}", v.id))]),
+            Bloco::Dados(d.into_iter().flatten().collect()),
+        ];
+        if !v.obs.is_empty() {
+            q.push(paragrafo(vec![t(v.obs.as_str())]));
         }
-        div class="cartao" {
-            p { "Segurado: " a href=(format!("/clientes/{cli}")) { strong { (nome) } } }
-            dl {
-                (dado("Seguradora", &s.cia))
-                (dado("Apólice", f.get("apolice")))
-                (dado("Proposta", f.get("proposta")))
-                (dado("Endosso", f.get("endosso")))
-                (dado("Tipo", TIPOS.iter().find(|x| x.0 == f.get("tipo")).map_or("", |x| x.1)))
-                (dado("Movimento", f.get("movimento")))
-                (dado("Emissão", f.get("emissao")))
-                (dado("Vigência", &format!("{} a {}", fmt_data(&s.inicio), fmt_data(&s.termino))))
-                (dado("Prêmio líquido", f.get("premio_liquido_c")))
-                (dado("Custo + adicional", &[f.get("custo_c"), f.get("adicional_c")].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join(" + ")))
-                (dado("IOF (%)", f.get("iof_pc")))
-                (dado("Prêmio total", f.get("premio_total_c")))
-                (dado("Comissão (%)", f.get("comissao_pc")))
-                (dado("Pagamento", &format!("{} ({}x)", s.forma, f.get("qt_parcelas"))))
-                (dado("Apólice anterior", &s.apolice_ant))
-                (dado("Seguradora anterior", if s.cia_ant == s.cia { "" } else { &s.cia_ant }))
-                (dado("SUSEP", f.get("susep")))
-                (dado("Renovação", if f.get("nao_renovar") == "1" { "Não renovar" } else { "" }))
-                (dado("Origem", &if s.cod.is_empty() { s.fonte.clone() } else { format!("{} (código {})", s.fonte, s.cod) }))
-            }
-            @if !f.get("obs").is_empty() { h2 { "Observações" } div class="texto" { (f.get("obs")) } }
-        }
-        @for v in &veic {
-            div class="cartao" {
-                div class="topo" { h2 { (v.desc) } a class="botao pequeno nao-imprime" href=(format!("{u}/veiculos/{}", v.id)) { "Editar veículo" } }
-                dl {
-                    (dado("Placa", &v.placa)) (dado("Chassi", &v.chassi)) (dado("Renavam", &v.renavam))
-                    (dado("Ano fab./modelo", if v.anos == "0/0" { "" } else { &v.anos })) (dado("Cor", &v.cor)) (dado("Circula em", &v.cidade))
-                    (dado("Classe de bônus", &if v.bonus > 0 { v.bonus.to_string() } else { String::new() }))
-                    @for (r, x) in ["Casco", "Danos materiais", "Danos corporais", "Danos morais", "APP morte", "APP invalidez", "Prêmio do item", "Franquia"].iter().zip(v.v) { (dado(r, &reais(x))) }
-                }
-                @if !v.obs.is_empty() { p class="texto" { (v.obs) } }
-            }
-        }
-        @for (i, l, at, b, o) in &riscos {
-            div class="cartao" {
-                div class="topo" { h2 { "Local segurado" } a class="botao pequeno nao-imprime" href=(format!("{u}/riscos/{i}")) { "Editar local" } }
-                dl { (dado("Endereço", l)) (dado("Atividade", at)) (dado("Bens (código SICS)", b)) (dado("Observações", o)) }
-            }
-        }
-        @if !cob.is_empty() {
-            h2 { "Coberturas" }
-            table { thead { tr { th { "Cobertura" } th class="n" { "Importância segurada" } th class="n" { "Prêmio" } th { "Franquia" } } }
-                tbody { @for (i, d, is, pr, fr) in &cob { tr { td { a href=(format!("{u}/coberturas/{i}")) { (d) } } td class="n" { (reais(*is)) } td class="n" { (reais(*pr)) } td { (fr) } } } } }
-        }
-        @for (g, itens) in &grupos {
-            details class="cartao" open[itens.len() <= 6] {
-                summary { (g) " (" (itens.len()) ")" }
-                table { tbody { @for (i, _, n, v) in itens { tr { td { a href=(format!("{u}/detalhes/{i}")) { (n) } } td class="texto" { (v) } } } } }
-            }
-        }
-        div class="botoes nao-imprime" {
-            (adicionar("veiculos", "Adicionar veículo")) (adicionar("riscos", "Adicionar local")) (adicionar("coberturas", "Adicionar cobertura")) (adicionar("detalhes", "Adicionar detalhe"))
-        }
-        div class="topo" { h2 { "Parcelas" } div {
-            @if !tem_parcelas { (acao(&format!("{u}/parcelar"), "Gerar parcelas", "pequeno")) " " }
-            (adicionar("parcelas", "Adicionar parcela")) } }
-        (parcelas)
-        @if !com.is_empty() {
-            h2 { "Comissões recebidas" }
-            table { thead { tr { th { "Data" } th class="n" { "Parcela" } th class="n" { "%" } th class="n" { "Valor" } th { "Histórico" } } }
-                tbody { @for (d, n, pc, v, h) in &com { tr { td class="d" { (fmt_data(d)) } td class="n" { (n) } td class="n" { (fmt_decimal(*pc)) } td class="n" { (texto::fmt_reais(*v)) } td { (h) } } } } }
-        }
-        @if !sin.is_empty() {
-            h2 { "Sinistros" }
-            table { tbody { @for (i, d, n, si) in &sin { tr { td class="d" { a href=(format!("/sinistros/{i}")) { (fmt_data(d)) } } td { (n) } td { (si) } } } } }
-        }
-        (outras)
-        (divergencias(a, "seguro", id)?)
-    };
-    tela(format!("{titulo} — {nome}"), "/seguros", m)
+        m.push(Bloco::Quadro(q));
+    }
+    for (i, l, at, b, o) in &riscos {
+        let d = [dado("Endereço", l), dado("Atividade", at), dado("Bens (código SICS)", b), dado("Observações", o)];
+        m.push(Bloco::Quadro(vec![
+            secao_com("Local segurado", vec![botao("Editar local", format!("{u}/riscos/{i}"))]),
+            Bloco::Dados(d.into_iter().flatten().collect()),
+        ]));
+    }
+    if !cob.is_empty() {
+        let linhas = cob
+            .iter()
+            .map(|(i, d, is, pr, fr)| vec![link(d, format!("{u}/coberturas/{i}")).into(), reais(*is).into(), reais(*pr).into(), fr.into()])
+            .collect();
+        m.push(secao("Coberturas"));
+        m.push(Tabela::new(vec![col("Cobertura"), col_num("Importância segurada"), col_num("Prêmio"), col("Franquia")], linhas).into());
+    }
+    for (g, itens) in &grupos {
+        let linhas = itens.iter().map(|(i, _, n, v)| vec![link(n, format!("{u}/detalhes/{i}")).into(), v.into()]).collect();
+        m.push(Bloco::Recolhivel {
+            titulo: format!("{g} ({})", itens.len()),
+            aberto: itens.len() <= 6,
+            blocos: vec![Tabela::new(vec![col(""), col("")], linhas).into()],
+        });
+    }
+    let adicionar = |t: &str, r: &str| botao(r, format!("{u}/{t}/novo"));
+    m.push(Bloco::SoNaTela(vec![Bloco::Botoes(vec![
+        adicionar("veiculos", "Adicionar veículo"),
+        adicionar("riscos", "Adicionar local"),
+        adicionar("coberturas", "Adicionar cobertura"),
+        adicionar("detalhes", "Adicionar detalhe"),
+    ])]));
+    let mut botoes = vec![adicionar("parcelas", "Adicionar parcela")];
+    if !tem_parcelas {
+        botoes.insert(0, acao("Gerar parcelas", format!("{u}/parcelar")));
+    }
+    m.push(secao_com("Parcelas", botoes));
+    m.push(parcelas);
+    if !com.is_empty() {
+        let linhas = com
+            .iter()
+            .map(|(d, n, pc, v, h)| {
+                vec![fmt_data(d).into(), n.to_string().into(), fmt_decimal(*pc).into(), texto::fmt_reais(*v).into(), h.into()]
+            })
+            .collect();
+        m.push(secao("Comissões recebidas"));
+        m.push(Tabela::new(vec![col_fixa("Data"), col_num("Parcela"), col_num("%"), col_num("Valor"), col("Histórico")], linhas).into());
+    }
+    if !sin.is_empty() {
+        let linhas =
+            sin.iter().map(|(i, d, n, si)| vec![link(fmt_data(d), format!("/sinistros/{i}")).into(), n.into(), si.into()]).collect();
+        m.push(secao("Sinistros"));
+        m.push(Tabela::new(vec![col_fixa(""), col(""), col("")], linhas).into());
+    }
+    m.extend(outras);
+    m.extend(divergencias(a, "seguro", id)?);
+    tela(format!("{nome_ramo} — {nome}"), "/seguros", m)
 }

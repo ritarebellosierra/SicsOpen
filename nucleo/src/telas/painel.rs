@@ -1,6 +1,8 @@
-use super::*;
 use crate::app::{tela, App, R};
 use crate::texto::{fmt_data, fmt_int, fmt_reais, somar_dias};
+use crate::vista::{
+    botao, cartao, col, col_fixa, col_num, entrada, filtros, link, secao, selo, t, tabela_ou, titulo, Bloco, Celula, Cor, Tabela,
+};
 
 /// Apólices que pedem renovação: última da sua sequência, não canceladas nem
 /// marcadas como "não renovar".
@@ -11,16 +13,14 @@ pub fn inicio(a: &mut App) -> R {
     let n = |q: &str| a.c.query_row(q, [&a.hoje], |r| r.get::<_, i64>(0));
     let clientes = n("SELECT count(*) FROM clientes WHERE ?1<>''")?;
     if clientes == 0 {
-        let m = html! {
-            div class="cartao" {
-                h1 { "Bem-vindo(a) ao SicsOpen" }
-                p { "Ainda não há clientes cadastrados." }
-                div class="botoes" {
-                    a class="botao principal" href="/config/importar" { "Trazer os dados do SICS antigo" }
-                    a class="botao" href="/clientes/novo" { "Cadastrar o primeiro cliente" }
-                }
-            }
-        };
+        let m = vec![Bloco::Quadro(vec![
+            titulo("Bem-vindo(a) ao SicsOpen"),
+            crate::vista::paragrafo(vec![t("Ainda não há clientes cadastrados.")]),
+            Bloco::Botoes(vec![
+                botao("Trazer os dados do SICS antigo", "/config/importar").principal(),
+                botao("Cadastrar o primeiro cliente", "/clientes/novo"),
+            ]),
+        ])];
         return tela("Início", "/", m);
     }
     let vigentes = n("SELECT count(*) FROM seguros WHERE cancelado=0 AND tipo<>'E' AND ?1 BETWEEN inicio AND termino")?;
@@ -54,51 +54,74 @@ pub fn inicio(a: &mut App) -> R {
     let com: Vec<(String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let maior = com.iter().map(|x| x.1).max().unwrap_or(1).max(1);
 
-    let m = html! {
-        form action="/clientes" class="filtros" {
-            div class="largo" { label for="q" { "Procurar cliente, CPF, telefone, placa ou apólice" } input id="q" name="q" autofocus; }
-            button class="principal" { "Procurar" }
-            a class="botao" href="/clientes/novo" { "Novo cliente" }
-        }
-        div class="cartoes" {
-            a class="cartao" href="/clientes" { "Clientes" strong { (fmt_int(clientes)) } }
-            a class="cartao" href="/seguros?situacao=vigentes" { "Apólices vigentes" strong { (fmt_int(vigentes)) } }
-            a class="cartao" href="/seguros" { "Apólices no histórico" strong { (fmt_int(total)) } }
-            a class="cartao" href="/parcelas?situacao=atrasadas" { "Parcelas atrasadas" strong { (fmt_int(abertas)) } }
-        }
-        div class="duas" {
-            section {
-                h2 { "Renovações (últimos 30 e próximos 60 dias)" }
-                @if ren.is_empty() { p class="cartao fraco" { "Nenhuma apólice vencendo neste período." } }
-                @else { table { tbody { @for (id, nome, ramo, cia, fim) in &ren { tr {
-                    td class="d" { (fmt_data(fim)) @if *fim < a.hoje { " " span class="selo ruim" { "vencida" } } }
-                    td { a href=(format!("/seguros/{id}")) { (nome) } br; span class="fraco" { (ramo) " · " (cia) } }
-                } } } } }
-                h2 { "Agenda" }
-                @if age.is_empty() { p class="cartao fraco" { "Nenhum compromisso pendente. " a href="/agenda/novo" { "Marcar um" } } }
-                @else { table { tbody { @for (id, data, hora, t) in &age { tr {
-                    td class="d" { (fmt_data(data)) " " (hora) @if *data < a.hoje { " " span class="selo alerta" { "atrasado" } } }
-                    td { a href=(format!("/agenda/{id}")) { (t) } }
-                } } } } }
-            }
-            section {
-                h2 { "Aniversariantes do mês" }
-                @if ani.is_empty() { p class="cartao fraco" { "Nenhum aniversariante este mês." } }
-                @else { table { tbody { @for (id, nome, d, anos) in &ani { tr {
-                    td class="d" { (d) @if *d == dia { " " span class="selo ok" { "hoje" } } }
-                    td { a href=(format!("/clientes/{id}")) { (nome) } }
-                    td class="n" { (anos) " anos" }
-                } } } } }
-                @if !com.is_empty() {
-                    h2 { "Comissões por ano" }
-                    table { tbody { @for (ano, v) in &com { tr {
-                        td class="d" { a href=(format!("/comissoes?de=01/01/{ano}&ate=31/12/{ano}")) { (ano) } }
-                        td { progress max=(maior) value=((*v).max(0)) { } }
-                        td class="n" { (fmt_reais(*v)) }
-                    } } } }
-                }
-            }
-        }
-    };
-    tela("Início", "/", m)
+    let mut busca = filtros(vec![entrada("q", "Procurar cliente, CPF, telefone, placa ou apólice", "").largura(4).foco(true)], "Procurar");
+    busca.acao = "/clientes".into();
+    busca.botoes = vec![botao("Novo cliente", "/clientes/novo").tecla('n')];
+    let grande = |nome: &str, n: i64, url: &str| crate::vista::Cartao { numero: fmt_int(n), ..cartao(nome, url) };
+    let cartoes = Bloco::Cartoes(vec![
+        grande("Clientes", clientes, "/clientes"),
+        grande("Apólices vigentes", vigentes, "/seguros?situacao=vigentes"),
+        grande("Apólices no histórico", total, "/seguros"),
+        grande("Parcelas atrasadas", abertas, "/parcelas?situacao=atrasadas"),
+    ]);
+
+    let atraso = |data: &str, texto: &str, cor| if data < a.hoje.as_str() { selo(texto, cor) } else { t("") };
+    let renovacoes = Tabela::new(
+        vec![col_fixa(""), col("")],
+        ren.iter()
+            .map(|(id, nome, ramo, cia, fim)| {
+                vec![
+                    Celula::de(vec![vec![t(fmt_data(fim)), atraso(fim, "vencida", Cor::Ruim)]]),
+                    Celula::de(vec![vec![link(nome, format!("/seguros/{id}"))], vec![t(format!("{ramo} · {cia}")).fraco()]]),
+                ]
+            })
+            .collect(),
+    );
+    let agenda = Tabela::new(
+        vec![col_fixa(""), col("")],
+        age.iter()
+            .map(|(id, data, hora, titulo_)| {
+                vec![
+                    Celula::de(vec![vec![t(format!("{} {hora}", fmt_data(data))), atraso(data, "atrasado", Cor::Alerta)]]),
+                    link(titulo_, format!("/agenda/{id}")).into(),
+                ]
+            })
+            .collect(),
+    );
+    let aniversarios = Tabela::new(
+        vec![col_fixa(""), col(""), col_num("")],
+        ani.iter()
+            .map(|(id, nome, d, anos)| {
+                let hoje = if *d == dia { selo("hoje", Cor::Ok) } else { t("") };
+                vec![Celula::de(vec![vec![t(d), hoje]]), link(nome, format!("/clientes/{id}")).into(), format!("{anos} anos").into()]
+            })
+            .collect(),
+    );
+
+    let esquerda = vec![
+        secao("Renovações (últimos 30 e próximos 60 dias)"),
+        tabela_ou(renovacoes, "Nenhuma apólice vencendo neste período."),
+        secao("Agenda"),
+        if age.is_empty() {
+            Bloco::Quadro(vec![crate::vista::paragrafo(vec![t("Nenhum compromisso pendente.").fraco(), link("Marcar um", "/agenda/novo")])])
+        } else {
+            Bloco::Tabela(agenda)
+        },
+    ];
+    let mut direita = vec![secao("Aniversariantes do mês"), tabela_ou(aniversarios, "Nenhum aniversariante este mês.")];
+    if !com.is_empty() {
+        let linhas = com
+            .iter()
+            .map(|(ano, v)| {
+                vec![
+                    link(ano, format!("/comissoes?de=01/01/{ano}&ate=31/12/{ano}")).into(),
+                    Celula::barra((*v).max(0) as f64 / maior as f64),
+                    fmt_reais(*v).into(),
+                ]
+            })
+            .collect();
+        direita.push(secao("Comissões por ano"));
+        direita.push(Tabela::new(vec![col_fixa(""), col(""), col_num("")], linhas).into());
+    }
+    tela("Início", "/", vec![busca.into(), cartoes, Bloco::Colunas(vec![esquerda, direita])])
 }

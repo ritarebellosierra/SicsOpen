@@ -837,6 +837,7 @@ impl<'c> Uniao<'c> {
             let cia = self.seguradora(&l.s("cd_seguradora_atual"), None, fonte)?;
             let cia_ant = self.seguradora(&l.s("cd_seguradora_anterior"), None, fonte)?;
             let (inicio, termino, aviso) = vigencia(&l);
+            let emissao = Some(l.data("dt_emissao_apolice")).filter(|d| ano_plausivel(d)).unwrap_or_default();
             let hist = vec![
                 l.cod("cd_apolice_atual"),
                 inicio.clone(),
@@ -885,7 +886,7 @@ impl<'c> Uniao<'c> {
                 )?
                 .execute(params![
                     cli, cia, l.i("cd_ramo"), l.s("fl_tipo_seguro"), format!("L{cadeia}"), seq, hist[0], l.cod("cd_apolice_anterior"), cia_ant,
-                    hist[3], hist[4], mov, l.data("dt_emissao_apolice"), inicio, termino, l.s("cd_susep"), l.i("fl_forma_pagamento"),
+                    hist[3], hist[4], mov, emissao, inicio, termino, l.s("cd_susep"), l.i("fl_forma_pagamento"),
                     l.i("qt_parcelas").max(1), l.centavos("vl_custo_apolice"), l.centavos("vl_adicional_fracionamento"), l.f("pc_iof"),
                     l.f("pc_desconto_corretora"), nao_renovar.contains(&(prop.clone(), seq)), juntar(&[l.s("obsrecibo"), aviso], "\n"), chave.1, l.s("dh_alteracao"),
                     fonte, format!("{prop}/{seq}")
@@ -1418,19 +1419,22 @@ fn separar_telefones(s: &str) -> (Vec<String>, bool) {
     (nums, sobra)
 }
 
+fn ano_plausivel(d: &str) -> bool {
+    ("1980".."2100").contains(&d.get(..4).unwrap_or(""))
+}
+
 /// Vigência da apólice. Datas ausentes ou impossíveis (há uma no ano 6017) são
 /// trocadas pela emissão/cadastro + 1 ano, com aviso visível na apólice.
 fn vigencia(l: &Linha) -> (String, String, String) {
-    let boa = |d: &str| ("1980".."2100").contains(&d.get(..4).unwrap_or(""));
     let (i, t) = (l.data("dt_inicio_vigencia"), l.data("dt_termino_vigencia"));
-    if boa(&i) && boa(&t) {
+    if ano_plausivel(&i) && ano_plausivel(&t) {
         return (i, t, String::new());
     }
     let base = [i.clone(), l.data("dt_emissao_apolice"), l.data("dh_inclusao")]
         .into_iter()
-        .find(|d| boa(d))
+        .find(|d| ano_plausivel(d))
         .unwrap_or_else(|| "1980-01-01".into());
-    let fim = if boa(&t) { t.clone() } else { crate::texto::somar_meses(&base, 12).unwrap_or_else(|| base.clone()) };
+    let fim = if ano_plausivel(&t) { t.clone() } else { crate::texto::somar_meses(&base, 12).unwrap_or_else(|| base.clone()) };
     let o_que = if i.is_empty() && t.is_empty() { "não informada".to_string() } else { format!("inválida ({i} a {t})") };
     (base, fim, format!("Atenção: vigência {o_que} no SICS; datas estimadas pela emissão/cadastro."))
 }

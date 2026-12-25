@@ -20,9 +20,16 @@ impl Fonte for Falsa {
 impl Falsa {
     /// `cols` separadas por espaço; linhas com campos separados por `|`.
     fn com(mut self, nome: &'static str, cols: &str, linhas: &[&str]) -> Self {
-        let l =
-            linhas.iter().map(|l| l.split('|').map(|v| if v.is_empty() { Value::Null } else { Value::Text(v.into()) }).collect()).collect();
-        self.0.insert(nome, Tabela::nova(cols.split(' ').map(String::from).collect(), l));
+        let cols: Vec<String> = cols.split(' ').filter(|c| !c.is_empty()).map(String::from).collect();
+        let l = linhas
+            .iter()
+            .map(|l| {
+                let mut v: Vec<Value> = l.split('|').map(|v| if v.is_empty() { Value::Null } else { Value::Text(v.into()) }).collect();
+                v.resize(cols.len(), Value::Null); // colunas finais omitidas
+                v
+            })
+            .collect();
+        self.0.insert(nome, Tabela::nova(cols, l));
         self
     }
     fn origem(self, nome: &str) -> Origem {
@@ -32,7 +39,7 @@ impl Falsa {
 
 const CLI: &str = "cd_cliente nm_cliente cd_cgc_cpf fl_pessoa dt_nascimento email tx_observacao";
 const SEG: &str = "cd_controle_proposta cd_sequencia_endosso cd_cliente cd_seguradora_atual cd_ramo fl_tipo_seguro cd_apolice_atual \
-                   dt_inicio_vigencia dt_termino_vigencia dh_inclusao cd_tipo_endosso qt_parcelas";
+                   dt_inicio_vigencia dt_termino_vigencia dh_inclusao cd_tipo_endosso qt_parcelas dt_emissao_apolice";
 const CHQ: &str = "cd_controle_proposta cd_sequencia_endosso cd_sequencia_parcela dt_cheque vl_cheque flgpgt cd_cartao";
 
 fn cenario() -> (Connection, Connection) {
@@ -47,7 +54,7 @@ fn cenario() -> (Connection, Connection) {
             &[
                 "10|0|1|05886|31|N|1000|2020-01-01|2021-01-01|2020-01-01 10:00:00||2",
                 "10|1|1|05886|31|E|1000|2020-06-01|2021-01-01|2020-01-01 10:00:00|9|1",
-                "11|0|99|05886|31|N|7777|2020-01-01|2021-01-01|2020-03-03 10:00:00||1",
+                "11|0|99|05886|31|N|7777|2020-01-01|2021-01-01|2020-03-03 10:00:00||1|6017-06-08",
             ],
         )
         .com(
@@ -127,6 +134,7 @@ fn detalhes_e_ligacoes() {
     assert_eq!(um::<i64>(&c, "SELECT count(*) FROM seguros WHERE cancelado=1 AND apolice='1000'"), 2);
     let orfa: String = um(&c, "SELECT c.nome FROM seguros s JOIN clientes c ON c.id=s.cliente_id WHERE apolice='7777'");
     assert!(orfa.contains("NÃO LOCALIZADO"));
+    assert_eq!(um::<String>(&c, "SELECT emissao FROM seguros WHERE apolice='7777'"), "", "ano impossível é descartado");
     assert_eq!(um::<i64>(&c, "SELECT count(*) FROM pragma_foreign_key_check"), 0);
 }
 

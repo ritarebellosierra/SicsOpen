@@ -1,8 +1,9 @@
 use super::cadastro::{self, campo, exigido, Entidade, Tipo};
 use super::*;
 use crate::app::{ir, tela, App, Saida, R};
-use crate::http::Pedido;
+use crate::pedido::Pedido;
 use crate::texto::fmt_data;
+use crate::vista::{acao, botao, botao_linha, col, col_fixa, link, selo, t, tabela_ou, titulo, titulo_com, Bloco, Celula, Cor, Tabela};
 
 static COMPROMISSO: Entidade = Entidade {
     tabela: "agenda",
@@ -47,21 +48,26 @@ fn lista(a: &App, p: &Pedido) -> R {
     let l: Vec<(i64, String, String, String, String)> = st
         .query_map(rusqlite::params![feitos, PAGINA, (pag - 1) * PAGINA], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<Result<_, _>>()?;
-    let m = html! {
-        div class="topo" { h1 { "Agenda" } a class="botao principal" href="/agenda/novo" accesskey="n" { "Novo compromisso" } }
-        div class="botoes" {
-            a class=(if feitos { "botao" } else { "botao principal" }) href="/agenda" { "Pendentes" }
-            a class=(if feitos { "botao principal" } else { "botao" }) href="/agenda?ver=feitos" { "Concluídos e antigos" }
-        }
-        br;
-        @if l.is_empty() { p class="cartao" { "Nenhum compromisso." } }
-        @else { table { tbody { @for (i, d, h, t, o) in &l { tr {
-            td class="d" { (fmt_data(d)) " " (h) @if !feitos && *d < a.hoje { " " span class="selo alerta" { "atrasado" } } }
-            td { a href=(format!("/agenda/{i}")) { (t) } @if !o.is_empty() { div class="texto fraco" { (o) } } }
-            td { (acao(&format!("/agenda/{i}/feito"), if feitos { "Reabrir" } else { "Concluir" }, "pequeno")) }
-        } } } } }
-        (paginas(&p.q, pag, total))
-    };
+    let linhas = l
+        .iter()
+        .map(|(i, d, h, titulo_, o)| {
+            let atrasado = if !feitos && *d < a.hoje { selo("atrasado", Cor::Alerta) } else { t("") };
+            vec![
+                Celula::de(vec![vec![t(format!("{} {h}", fmt_data(d))), atrasado]]),
+                Celula::de(vec![vec![link(titulo_, format!("/agenda/{i}"))], vec![t(o).fraco()]]),
+                botao_linha(if feitos { "Reabrir" } else { "Concluir" }, format!("/agenda/{i}/feito")).into(),
+            ]
+        })
+        .collect();
+    let m = vec![
+        titulo_com("Agenda", vec![botao("Novo compromisso", "/agenda/novo").principal().tecla('n')]),
+        abas(
+            if feitos { "/agenda?ver=feitos" } else { "/agenda" },
+            &[("Pendentes", "/agenda"), ("Concluídos e antigos", "/agenda?ver=feitos")],
+        ),
+        tabela_ou(Tabela::new(vec![col_fixa(""), col(""), col_fixa("")], linhas), "Nenhum compromisso."),
+        paginas("/agenda", &p.q, pag, total),
+    ];
     tela("Agenda", "/agenda", m)
 }
 
@@ -84,10 +90,10 @@ fn editar(a: &mut App, p: &Pedido, id: Option<i64>) -> R {
     } else {
         f.definir("data", fmt_data(&a.hoje));
     }
-    let m = html! {
-        h1 { "Compromisso" }
-        (cadastro::formulario(&a.c, &COMPROMISSO, &f, &erros, "/agenda")?)
-        @if let Some(i) = id { (acao(&format!("/agenda/{i}/excluir"), "Excluir", "perigo")) }
-    };
+    let mut m = vec![titulo("Compromisso")];
+    m.extend(cadastro::formulario(&a.c, &COMPROMISSO, &f, &erros, "/agenda")?);
+    if let Some(i) = id {
+        m.push(Bloco::Botoes(vec![acao("Excluir", format!("/agenda/{i}/excluir")).perigo()]));
+    }
     tela("Compromisso", "/agenda", m)
 }
