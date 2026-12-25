@@ -197,7 +197,7 @@ fn trocar_banco<T>(a: &mut App, f: impl FnOnce(&std::path::Path) -> Res<T>) -> R
 }
 
 fn trazer(a: &mut App, p: &Pedido) -> R {
-    let tem: bool = a.c.query_row("SELECT EXISTS(SELECT 1 FROM clientes)", [], |r| r.get(0))?;
+    let tem: bool = importar::tem_dados(&a.c)?;
     if p.post {
         let pasta = p.f.get("pasta").to_string();
         if pasta.is_empty() {

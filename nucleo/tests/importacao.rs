@@ -176,6 +176,29 @@ fn cotacoes_da_azul_vao_para_a_ficha() {
     assert_eq!(um::<i64>(&c, "SELECT count(*) FROM enderecos"), 0, "endereço sem rua, cidade nem CEP não entra");
 }
 
+#[test]
+fn identidade_sem_enganos() {
+    let v = |cli: &[&str], seg: &[&str]| Falsa::default().com("clientes", CLI, cli).com("seguros", SEG, seg);
+    // CPF corrigido entre versões: a mesma pessoa e a mesma apólice.
+    let nova = v(
+        &["1|CARLOS TESTE|52998224725|F|1960-05-05||Visa 4111 1111 1111 1111", "2|JOSE SILVA||F|1950-01-01||"],
+        &["1|0|1|05886|31|N|600|2019-01-01|2020-01-01|2019-01-01 10:00:00||1"],
+    );
+    let velha = v(
+        &["1|CARLOS TESTE|11144477735|F|1960-05-05||", "9|JOSE SILVA||F|1980-01-01||"],
+        &[
+            "1|0|1|05886|31|N|600|2019-01-01|2020-01-01|2019-01-01 10:00:00||1",
+            "2|0|9|05886|31|N|80|2015-01-01|2016-01-01|2015-01-01 10:00:00||1",
+        ],
+    );
+    let (c, l) = (banco::em_memoria().unwrap(), Connection::open_in_memory().unwrap());
+    let r = carregar(&c, &l, &mut [nova.origem("nova"), velha.origem("velha")], &mut |_| {}).unwrap();
+    assert_eq!((r.clientes, r.seguros), (3, 2), "homônimos de nascimento diferente ficam separados");
+    assert_eq!(um::<String>(&c, "SELECT nascimento FROM clientes c JOIN seguros s ON s.cliente_id=c.id WHERE apolice='80'"), "1980-01-01");
+    assert_eq!(um::<String>(&c, "SELECT obs FROM clientes WHERE obs<>''"), "Visa ****1111");
+    assert_eq!(um::<i64>(&l, "SELECT count(*) FROM clientes WHERE tx_observacao LIKE '%4111 1111%'"), 0);
+}
+
 /// Roda só quando há dados reais por perto: `SICS_DATA=data cargo test`.
 #[test]
 fn dados_reais_se_disponiveis() {

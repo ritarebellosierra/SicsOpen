@@ -25,7 +25,7 @@ pub fn inicio(a: &mut App) -> R {
     }
     let vigentes = n("SELECT count(*) FROM seguros WHERE cancelado=0 AND tipo<>'E' AND ?1 BETWEEN inicio AND termino")?;
     let total = n("SELECT count(*) FROM seguros WHERE ?1<>''")?;
-    let abertas = n("SELECT count(*) FROM parcelas p JOIN seguros s ON s.id=p.seguro_id WHERE p.pago_em='' AND s.fonte IS NULL AND s.cancelado=0 AND p.vencimento<=?1")?;
+    let abertas = n("SELECT count(*) FROM parcelas p JOIN seguros s ON s.id=p.seguro_id WHERE p.pago_em='' AND p.situacao_legado IS NULL AND s.cancelado=0 AND p.vencimento<?1")?;
     let (de, ate) = (somar_dias(&a.hoje, -30).unwrap_or_default(), somar_dias(&a.hoje, 60).unwrap_or_default());
 
     let mut st = a.c.prepare_cached(&format!(

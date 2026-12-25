@@ -16,6 +16,9 @@ fn preparar(c: &Connection) -> Res<()> {
     c.create_scalar_function("normalizar", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |x| {
         Ok(texto::normalizar(x.get_raw(0).as_str().unwrap_or("")))
     })?;
+    c.create_scalar_function("codigo", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |x| {
+        Ok(texto::codigo(x.get_raw(0).as_str().unwrap_or("")))
+    })?;
     Ok(())
 }
 

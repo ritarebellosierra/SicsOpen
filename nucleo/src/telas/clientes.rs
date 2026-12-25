@@ -171,7 +171,9 @@ fn busca_clientes(q: &str) -> (String, Vec<Valor>) {
             let k = v.len();
             alt.push(format!("c.doc LIKE ?{k}"));
             alt.push(format!("EXISTS(SELECT 1 FROM telefones t WHERE t.cliente_id=c.id AND t.ddd||t.numero LIKE ?{k})"));
-            alt.push(format!("EXISTS(SELECT 1 FROM seguros s WHERE s.cliente_id=c.id AND (s.apolice LIKE ?{k} OR s.proposta LIKE ?{k}))"));
+            alt.push(format!(
+                "EXISTS(SELECT 1 FROM seguros s WHERE s.cliente_id=c.id AND (codigo(s.apolice) LIKE ?{k} OR codigo(s.proposta) LIKE ?{k}))"
+            ));
         }
         let placa: String = q.to_uppercase().chars().filter(|c| c.is_alphanumeric()).collect();
         if (3..=17).contains(&placa.len()) {
@@ -407,7 +409,8 @@ fn unir(a: &mut App, p: &Pedido, id: i64, nome_dele: &str, outro: i64) -> R {
          AND instr(obs,(SELECT obs FROM clientes WHERE id=?2))=0",
         par,
     )?;
-    tx.execute("DELETE FROM telefones WHERE cliente_id=?2 AND numero IN (SELECT numero FROM telefones WHERE cliente_id=?1)", par)?;
+    tx.execute("DELETE FROM telefones WHERE cliente_id=?2 AND EXISTS(
+         SELECT 1 FROM telefones t WHERE t.cliente_id=?1 AND t.numero=telefones.numero AND (t.ddd=telefones.ddd OR t.ddd='' OR telefones.ddd=''))", par)?;
     tx.execute("DELETE FROM vinculos WHERE (cliente_id=?1 AND parente_id=?2) OR (cliente_id=?2 AND parente_id=?1)", par)?;
     for t in ["seguros", "telefones", "enderecos", "contas", "vinculos", "cotacoes"] {
         tx.execute(&format!("UPDATE OR IGNORE {t} SET cliente_id=?1 WHERE cliente_id=?2"), par)?;

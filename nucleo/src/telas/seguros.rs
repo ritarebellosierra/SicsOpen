@@ -262,8 +262,8 @@ fn lista(a: &mut App, p: &Pedido) -> R {
     };
     let texto_q = q.get("q");
     if !texto_q.is_empty() {
-        let limpo: String = texto_q.to_uppercase().chars().filter(|c| c.is_alphanumeric()).collect();
-        com("(instr(s.apolice,?)>0 OR instr(s.proposta,?)>0 OR EXISTS(SELECT 1 FROM veiculos x WHERE x.seguro_id=s.id AND (instr(x.placa,?)>0 OR instr(x.chassi,?)>0)) OR instr(replace(upper(c.nome_busca),' ',''),?)>0)", Valor::Text(limpo));
+        let limpo = texto::codigo(&texto::normalizar(texto_q));
+        com("(instr(codigo(s.apolice),?)>0 OR instr(codigo(s.proposta),?)>0 OR EXISTS(SELECT 1 FROM veiculos x WHERE x.seguro_id=s.id AND (instr(x.placa,?)>0 OR instr(x.chassi,?)>0)) OR instr(replace(upper(c.nome_busca),' ',''),?)>0)", Valor::Text(limpo));
     }
     for (k, col) in [("ramo", "s.ramo_id=?"), ("cia", "s.seguradora_id=?")] {
         if let Some(i) = q.i(k) {

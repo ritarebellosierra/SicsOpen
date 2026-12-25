@@ -183,6 +183,13 @@ pub fn localizar(pastas: &[PathBuf], log: &mut dyn FnMut(&str)) -> Res<Vec<Orige
 
 // ------------------------------------------------------------ importação
 
+/// Há algo digitado ou importado que uma nova importação substituiria?
+pub fn tem_dados(c: &Connection) -> Res<bool> {
+    let t = ["clientes", "agenda", "contatos", "seguradoras", "ramos", "formas_pagamento"];
+    let q = t.map(|t| format!("EXISTS(SELECT 1 FROM {t})")).join(" OR ");
+    Ok(c.query_row(&format!("SELECT {q}"), [], |r| r.get(0))?)
+}
+
 /// Importa tudo para `dir`, criando `sicsopen.db` e `legado.db`. Se já houver um
 /// banco com clientes, só prossegue com `substituir`, guardando cópia do antigo.
 pub fn importar(pastas: &[PathBuf], dir: &Path, substituir: bool, log: &mut dyn FnMut(&str)) -> Res<Resumo> {
@@ -192,13 +199,13 @@ pub fn importar(pastas: &[PathBuf], dir: &Path, substituir: bool, log: &mut dyn 
     banco::restringir(dir, 0o700);
     if final_.exists() {
         let c = banco::abrir(&final_)?;
-        let n: i64 = c.query_row("SELECT (SELECT count(*) FROM clientes)+(SELECT count(*) FROM agenda)", [], |r| r.get(0))?;
-        if n > 0 && !substituir {
+        let tem = tem_dados(&c)?;
+        if tem && !substituir {
             return Err("Já existem dados no SicsOpen. A importação os substituiria; confirme a substituição.".into());
         }
         let mut st = c.prepare("SELECT nome,senha,criado_em FROM usuarios")?;
         usuarios = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-        if n > 0 {
+        if tem {
             let q: String = c.query_row("SELECT strftime('%Y%m%d-%H%M%S','now','localtime')", [], |r| r.get(0))?;
             let copia = dir.join(format!("antes-da-importacao-{q}.db"));
             banco::copiar(&c, &copia)?;
@@ -255,6 +262,10 @@ fn remover_banco(p: &Path) -> Res<()> {
 /// Carrega as origens (da mais nova para a mais antiga) nos dois bancos.
 pub fn carregar(c: &Connection, legado: &Connection, origens: &mut [Origem], log: &mut dyn FnMut(&str)) -> Res<Resumo> {
     let mut r = Resumo::default();
+    for o in origens.iter_mut() {
+        let crua = std::mem::replace(&mut o.fonte, Box::new(PastaDbf(BTreeMap::new())));
+        o.fonte = Box::new(SemCartao(crua));
+    }
     let agora: String = c.query_row("SELECT datetime('now','localtime')", [], |r| r.get(0))?;
     for (i, o) in origens.iter().enumerate() {
         c.execute("INSERT INTO fontes(id,nome,caminho,importado_em) VALUES(?1,?2,?3,?4)", params![i as i64 + 1, o.nome, o.caminho, agora])?;
@@ -298,16 +309,37 @@ fn aspas(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
-/// Número de cartão inteiro não tem uso aqui: ficam só os quatro últimos dígitos.
-fn mascarar(coluna: &str, v: Valor) -> Valor {
-    if !coluna.contains("cartao") {
-        return v;
+/// Número de cartão inteiro não tem uso aqui: ficam só os quatro últimos
+/// dígitos, nas colunas próprias e no meio das observações.
+struct SemCartao(Box<dyn Fonte>);
+
+impl Fonte for SemCartao {
+    fn tabelas(&self) -> Vec<String> {
+        self.0.tabelas()
     }
-    let d = digitos(&crate::legado::texto_de(&v));
-    if d.len() >= 12 {
-        Valor::Text(format!("****{}", &d[d.len() - 4..]))
-    } else {
-        v
+    fn ler(&mut self, nome: &str) -> Res<Tabela> {
+        let mut t = self.0.ler(nome)?;
+        for (i, col) in t.colunas.iter().enumerate() {
+            let (proprio, livre) =
+                (col.contains("cartao"), ["obs", "historico", "descom", "titulo", "recado"].iter().any(|x| col.contains(x)));
+            if !proprio && !livre {
+                continue;
+            }
+            for l in &mut t.linhas {
+                let Some(v) = l.get_mut(i) else { continue };
+                let s = crate::legado::texto_de(v);
+                let d = digitos(&s);
+                if proprio && d.len() >= 12 {
+                    *v = Valor::Text(format!("****{}", &d[d.len() - 4..]));
+                } else if livre && d.len() >= 14 {
+                    let limpo = crate::texto::sem_cartoes(&s);
+                    if limpo != s {
+                        *v = Valor::Text(limpo);
+                    }
+                }
+            }
+        }
+        Ok(t)
     }
 }
 
@@ -365,11 +397,7 @@ fn camada_bruta(l: &Connection, origens: &mut [Origem], log: &mut dyn FnMut(&str
             let pos: Vec<Option<usize>> = cols.iter().map(|c| t.colunas.iter().position(|x| x == c)).collect();
             let mut vezes: HashMap<u64, u32> = HashMap::new();
             for mut linha in t.linhas {
-                let v: Vec<Valor> = pos
-                    .iter()
-                    .zip(&cols)
-                    .map(|(p, c)| p.map_or(Valor::Null, |p| mascarar(c, std::mem::replace(&mut linha[p], Valor::Null))))
-                    .collect();
+                let v: Vec<Valor> = pos.iter().map(|p| p.map_or(Valor::Null, |p| std::mem::replace(&mut linha[p], Valor::Null))).collect();
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 v.iter().for_each(|x| HashValor(x).hash(&mut h));
                 let h = h.finish();
@@ -525,6 +553,11 @@ impl<'c> Uniao<'c> {
             }
             let s = semelhanca(&normalizar(&u.valores[0]), &nome);
             let mesmo_nasc = !v[3].is_empty() && u.valores[3] == v[3];
+            // Sem documento dos dois lados, nascimentos diferentes são homônimos.
+            let sem_prova = v[1].is_empty() || u.valores[1].is_empty();
+            if sem_prova && !mesmo_nasc && !v[3].is_empty() && !u.valores[3].is_empty() {
+                continue;
+            }
             let aceita = if u.ident == ident {
                 s >= 0.5 || mesmo_nasc
             } else {
@@ -589,11 +622,12 @@ impl<'c> Uniao<'c> {
         }
         // Já existe o mesmo endereço (mesmo CEP/rua e número)?
         let chave = |l: &str, n: &str, c: &str| (normalizar(l), normalizar(n), normalizar(c));
-        let mut st = self.c.prepare_cached("SELECT logradouro,numero,complemento FROM enderecos WHERE cliente_id=?1")?;
+        let mesma_cidade = |a: &str, b: &str| a.is_empty() || b.is_empty() || normalizar(a) == normalizar(b);
+        let mut st = self.c.prepare_cached("SELECT logradouro,numero,complemento,cidade FROM enderecos WHERE cliente_id=?1")?;
         let ja = st
-            .query_map([cli], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+            .query_map([cli], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
             .flatten()
-            .any(|(l, n, c)| chave(&l, &n, &c) == chave(&log, &num, &comp));
+            .any(|(l, n, c, cid)| chave(&l, &n, &c) == chave(&log, &num, &comp) && mesma_cidade(&cid, &cidade));
         if !ja {
             self.c
                 .prepare_cached("INSERT INTO enderecos(cliente_id,rotulo,logradouro,numero,complemento,bairro,cidade,uf,cep,atual,fonte) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")?
@@ -854,8 +888,12 @@ impl<'c> Uniao<'c> {
                 cia.map_or(String::new(), |x| x.to_string()),
                 l.s("fl_forma_pagamento"),
             ];
-            let chave = (ident.clone(), l.s("dh_inclusao"), seq);
-            if let Some((id, antigo)) = self.seguros.get(&chave).filter(|x| !usados.contains(&x.0)) {
+            // Procura também pelo cliente já unido: o CPF pode ter sido corrigido.
+            let criado = l.s("dh_inclusao");
+            let donos = [ident, format!("#{cli}")];
+            let conhecido =
+                donos.iter().find_map(|d| self.seguros.get(&(d.clone(), criado.clone(), seq)).filter(|x| !usados.contains(&x.0))).cloned();
+            if let Some((id, antigo)) = &conhecido {
                 for (k, campo) in HIST.iter().enumerate() {
                     if !hist[k].is_empty() && hist[k] != antigo[k] {
                         let v = match *campo {
@@ -874,8 +912,11 @@ impl<'c> Uniao<'c> {
                 m.seguros.insert((prop, seq), (*id, false));
                 continue;
             }
-            let n = self.cadeias.len() + 1;
-            let cadeia = *self.cadeias.entry((ident, chave.1.clone())).or_insert(n);
+            let achada = donos.iter().find_map(|d| self.cadeias.get(&(d.clone(), criado.clone()))).copied();
+            let cadeia = achada.unwrap_or(self.cadeias.len() + 1);
+            for d in &donos {
+                self.cadeias.entry((d.clone(), criado.clone())).or_insert(cadeia);
+            }
             let te = l.cod("cd_tipo_endosso");
             let mov = por_cia
                 .get(&format!("{te}|{}", sem_zeros(&l.s("cd_seguradora_atual"))))
@@ -894,13 +935,15 @@ impl<'c> Uniao<'c> {
                     cli, cia, l.i("cd_ramo"), l.s("fl_tipo_seguro"), format!("L{cadeia}"), seq, hist[0], l.cod("cd_apolice_anterior"), cia_ant,
                     hist[3], hist[4], mov, emissao, inicio, termino, l.s("cd_susep"), l.i("fl_forma_pagamento"),
                     l.i("qt_parcelas").max(1), l.centavos("vl_custo_apolice"), l.centavos("vl_adicional_fracionamento"), l.f("pc_iof"),
-                    l.f("pc_desconto_corretora"), nao_renovar.contains(&(prop.clone(), seq)), juntar(&[l.s("obsrecibo"), aviso], "\n"), chave.1, l.s("dh_alteracao"),
+                    l.f("pc_desconto_corretora"), nao_renovar.contains(&(prop.clone(), seq)), juntar(&[l.s("obsrecibo"), aviso], "\n"), criado, l.s("dh_alteracao"),
                     fonte, format!("{prop}/{seq}")
                 ])?;
             let id = self.c.last_insert_rowid();
             novos += 1;
             usados.insert(id);
-            self.seguros.insert(chave, (id, hist));
+            for d in donos {
+                self.seguros.insert((d, criado.clone(), seq), (id, hist.clone()));
+            }
             m.seguros.insert((prop, seq), (id, true));
         }
         self.c.execute("UPDATE fontes SET seguros=?1,seguros_novos=?2 WHERE id=?3", params![t.linhas.len() as i64, novos, fonte])?;
@@ -1433,7 +1476,7 @@ fn separar_telefones(s: &str) -> (Vec<String>, bool) {
     while i < grupos.len() {
         let tam = |k: usize| grupos.get(i + k).map_or(0, |g| g.len());
         let usar = match (tam(0), tam(1), tam(2)) {
-            (8 | 9, _, _) => 1,
+            (8..=11, _, _) => 1,
             (4 | 5, 4, _) => 2,
             (1, 4, 4) => 3,
             _ => 0,

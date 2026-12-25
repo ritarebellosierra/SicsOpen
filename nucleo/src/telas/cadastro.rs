@@ -130,7 +130,7 @@ fn apresentar(t: Tipo, v: &Valor) -> String {
         (Tipo::Dinheiro, Valor::Integer(i)) => texto::fmt_valor(*i),
         (Tipo::Decimal, Valor::Integer(i)) => i.to_string(),
         (Tipo::Decimal, Valor::Real(r)) if *r == 0.0 => String::new(),
-        (Tipo::Decimal, Valor::Real(r)) => texto::fmt_decimal(*r),
+        (Tipo::Decimal, Valor::Real(r)) => texto::fmt_decimal_exato(*r),
         (Tipo::Documento, _) => texto::fmt_doc(&s),
         (Tipo::Cep, _) => texto::fmt_cep(&s),
         _ => s,

@@ -65,9 +65,15 @@ pub fn rota(a: &mut App, p: &Pedido, r: &[&str]) -> R {
         },
         [id, "excluir"] if p.post => {
             if let Some(col) = cad.4 {
-                let n: i64 = a.c.query_row(&format!("SELECT count(*) FROM seguros WHERE {col}=?1"), [id], |r| r.get(0))?;
+                let outros = if col == "seguradora_id" {
+                    "+(SELECT count(*) FROM seguros WHERE seguradora_anterior_id=?1)+(SELECT count(*) FROM comissoes WHERE seguradora_id=?1)
+                     +(SELECT count(*) FROM lotes_comissao WHERE seguradora_id=?1)"
+                } else {
+                    ""
+                };
+                let n: i64 = a.c.query_row(&format!("SELECT (SELECT count(*) FROM seguros WHERE {col}=?1){outros}"), [id], |r| r.get(0))?;
                 if n > 0 {
-                    a.avisar(false, format!("Em uso por {n} apólice(s); não pode ser excluído."));
+                    a.avisar(false, format!("Em uso por {n} apólice(s) ou comissão(ões); não pode ser excluído."));
                     return ir("", format!("/cadastros/{}", cad.0));
                 }
             }

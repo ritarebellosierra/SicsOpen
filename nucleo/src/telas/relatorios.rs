@@ -279,9 +279,9 @@ fn celula(f: F, v: &Valor) -> String {
     }
 }
 
-fn csv(s: &str) -> String {
+fn csv(f: F, s: &str) -> String {
     // Textos que a planilha interpretaria como fórmula ganham um apóstrofo.
-    let s = if s.starts_with(['=', '@', '+']) { format!("'{s}") } else { s.to_string() };
+    let s = if f == Txt && s.starts_with(['=', '@', '+', '-', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
     if s.contains([';', '"', '\n']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
@@ -311,10 +311,10 @@ fn relatorio(a: &mut App, p: &Pedido, x: &Rel, planilha: bool) -> R {
     if planilha {
         // Separador ; e BOM: abre certo no LibreOffice e no Excel em português.
         let mut s = String::from("\u{feff}");
-        s.push_str(&x.colunas.iter().map(|c| csv(c.0)).collect::<Vec<_>>().join(";"));
+        s.push_str(&x.colunas.iter().map(|c| csv(Txt, c.0)).collect::<Vec<_>>().join(";"));
         for l in &linhas {
             s.push_str("\r\n");
-            s.push_str(&l.iter().zip(x.colunas).map(|(v, c)| csv(&celula(c.1, v))).collect::<Vec<_>>().join(";"));
+            s.push_str(&l.iter().zip(x.colunas).map(|(v, c)| csv(c.1, &celula(c.1, v))).collect::<Vec<_>>().join(";"));
         }
         s.push_str("\r\n");
         std::fs::create_dir_all(&a.docs)?;

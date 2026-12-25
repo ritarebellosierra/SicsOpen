@@ -29,6 +29,12 @@ pub fn normalizar(s: &str) -> String {
     out
 }
 
+/// Só letras e números, em maiúsculas: para comparar códigos digitados com ou
+/// sem pontuação (apólice, placa, chassi).
+pub fn codigo(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect()
+}
+
 pub fn digitos(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
@@ -131,6 +137,10 @@ pub fn fmt_cep(d: &str) -> String {
 }
 
 pub fn fmt_telefone(ddd: &str, num: &str) -> String {
+    // Número guardado junto com o DDD.
+    if ddd.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) && matches!(num.len(), 10 | 11) && !num.starts_with('0') {
+        return fmt_telefone(&num[..2], &num[2..]);
+    }
     let n = if num.is_ascii() && num.bytes().all(|b| b.is_ascii_digit()) && (8..=9).contains(&num.len()) {
         let p = num.len() - 4;
         format!("{}-{}", &num[..p], &num[p..])
@@ -201,6 +211,72 @@ pub fn ler_decimal(s: &str) -> Option<f64> {
     let s = s.trim().trim_end_matches('%').trim();
     let v: f64 = if s.contains(',') { s.replace('.', "").replace(',', ".") } else { s.to_string() }.parse().ok()?;
     v.is_finite().then_some(v)
+}
+
+/// Todas as casas, para o formulário não arredondar o que já estava gravado.
+pub fn fmt_decimal_exato(v: f64) -> String {
+    v.to_string().replace('.', ",")
+}
+
+/// Troca números de cartão no meio de um texto por `****1234`. Exige bandeira
+/// conhecida, tamanho certo e dígito verificador, para não atingir outros códigos.
+pub fn sem_cartoes(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let (mut o, mut i) = (String::with_capacity(s.len()), 0);
+    while i < c.len() {
+        if c[i].is_ascii_digit() && (i == 0 || !c[i - 1].is_ascii_digit()) {
+            let (mut d, mut j, mut fim) = (String::new(), i, i);
+            while j < c.len()
+                && (c[j].is_ascii_digit() || (matches!(c[j], ' ' | '-' | '.') && c.get(j + 1).is_some_and(char::is_ascii_digit)))
+            {
+                if c[j].is_ascii_digit() {
+                    d.push(c[j]);
+                    let borda = !c.get(j + 1).is_some_and(char::is_ascii_digit);
+                    if borda && cartao_valido(&d) {
+                        fim = j + 1;
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if fim > i {
+                o.push_str("****");
+                o.push_str(&d[d.len() - 4..]);
+                i = fim;
+                continue;
+            }
+        }
+        o.push(c[i]);
+        i += 1;
+    }
+    o
+}
+
+fn cartao_valido(d: &str) -> bool {
+    let p2: u32 = d.get(..2).and_then(|x| x.parse().ok()).unwrap_or(0);
+    let p4: u32 = d.get(..4).and_then(|x| x.parse().ok()).unwrap_or(0);
+    let bandeira = match d.len() {
+        16 => {
+            (40..=49).contains(&p2) || (51..=55).contains(&p2) || (2221..=2720).contains(&p4) || matches!(p2, 50 | 60 | 62 | 63 | 64 | 65)
+        }
+        15 => matches!(p2, 34 | 37),
+        14 => matches!(p2, 30 | 36 | 38),
+        _ => false,
+    };
+    let soma: u32 = d
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(i, b)| {
+            let n = u32::from(b - b'0');
+            match (i % 2, n * 2) {
+                (0, _) => n,
+                (_, x) if x > 9 => x - 9,
+                (_, x) => x,
+            }
+        })
+        .sum();
+    bandeira && soma.is_multiple_of(10)
 }
 
 pub fn fmt_decimal(v: f64) -> String {
@@ -338,6 +414,16 @@ mod testes {
         assert_eq!(documento_legado("0", "F"), "");
         assert_eq!(fmt_doc("52998224725"), "529.982.247-25");
         assert_eq!(fmt_doc("11222333000181"), "11.222.333/0001-81");
+    }
+
+    #[test]
+    fn cartoes_no_texto() {
+        assert_eq!(sem_cartoes("Visa 4111 1111 1111 1111 val 12/25"), "Visa ****1111 val 12/25");
+        assert_eq!(sem_cartoes("a5555-5555-5555-4444;"), "a****4444;");
+        assert_eq!(sem_cartoes("pago em 10/01 4111111111111111."), "pago em 10/01 ****1111.");
+        for t in ["4111111111111112", "tel 2222-3333 4444-5555", "apólice 1110531127225000", "é 12", ""] {
+            assert_eq!(sem_cartoes(t), t);
+        }
     }
 
     #[test]

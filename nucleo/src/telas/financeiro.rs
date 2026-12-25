@@ -197,7 +197,9 @@ pub fn comissoes(a: &mut App, p: &Pedido, r: &[&str]) -> R {
     let q = p.q.get("q");
     if !q.is_empty() && !lotes {
         v.push(Valor::Text(format!("%{}%", normalizar(q))));
-        cond.push(format!("(normalizar(x.segurado) LIKE ?{0} OR x.documento LIKE ?{0})", v.len()));
+        let k = v.len();
+        v.push(Valor::Text(format!("%{}%", crate::texto::codigo(q))));
+        cond.push(format!("(normalizar(x.segurado) LIKE ?{k} OR (?{0}<>'%%' AND codigo(x.documento) LIKE ?{0}))", k + 1));
     }
     let cond = cond.join(" AND ");
     let pag = p.q.i("p").unwrap_or(1).max(1);
