@@ -33,3 +33,4 @@ dist-ssr/
 *.swp
 *~
 /target*/
+/src-tauri/gen/

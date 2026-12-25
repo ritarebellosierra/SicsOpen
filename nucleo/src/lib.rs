@@ -6,6 +6,7 @@ pub mod banco;
 pub mod http;
 pub mod importar;
 pub mod legado;
+pub mod pastas;
 pub mod telas;
 pub mod texto;
 
