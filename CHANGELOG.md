@@ -17,6 +17,17 @@ versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - Exemplo `varrer`, que procura dados de clientes em bancos Access e dBase.
 - Guia para quem usava o SICS (`docs/GUIA.md`).
 
+### Corrigido
+- Importação: homônimos sem CPF e com nascimentos diferentes não viram uma só
+  pessoa; CPF corrigido entre versões não duplica apólices; mesma rua em outra
+  cidade e telefones com DDD no mesmo campo são preservados.
+- Números de cartão escritos em observações também são mascarados.
+- Busca de apólices aceita acento e pontuação.
+- Início e lista contam as mesmas parcelas atrasadas.
+- Editar uma apólice não arredonda percentuais.
+- Excluir seguradora em uso avisa em vez de dar erro; unir cadastros preserva
+  telefones de DDD diferente; planilhas não executam textos iniciados por `-`.
+
 ## [0.1.0] - 2026-12-25
 
 Primeira versão do SicsOpen.

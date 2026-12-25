@@ -48,10 +48,10 @@ Bancos Access encontrados (cópias em datas diferentes):
 | Data do arquivo | Último registro | clientes | seguros | só nesta versão* |
 |---|---|---:|---:|---|
 | 2026-05-01 | fev/2022 | 178 | 690 | base da união |
-| 2017-05-15 | abr/2017 | 148 | 721 | 11 clientes, 100 apólices |
+| 2017-05-15 | abr/2017 | 148 | 721 | 11 clientes, 94 apólices |
 | 2012-08-06 | jul/2012 | 208 | 730 | 86 clientes, 137 apólices |
 | 2011-06-03 | jun/2011 | 196 | 623 | 4 clientes, 7 apólices |
-| **União** | | **279** | **934** | |
+| **União** | | **279** | **928** | |
 
 \* em relação às versões mais novas. O SicsOpen mostra 280 clientes: um cadastro
 extra guarda a apólice cujo cliente foi apagado no próprio SICS.

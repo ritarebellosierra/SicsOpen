@@ -33,7 +33,7 @@ SICS antigo não vale aqui. Esqueceu? Peça a alguém da família para rodar
 - **Planilha:** nos relatórios, Salvar planilha (vai para Documentos/SicsOpen).
 
 Nas listas, digite as primeiras letras: "porto" escolhe a Porto Seguro.
-**Enter** salva, **Tab** passa ao próximo campo, **Esc** volta.
+**Enter** salva (numa lista, passa ao próximo campo), **Tab** avança, **Esc** volta.
 
 ## Bom saber
 
