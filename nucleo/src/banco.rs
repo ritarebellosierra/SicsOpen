@@ -4,7 +4,7 @@ use crate::{texto, Res};
 use rusqlite::{functions::FunctionFlags, Connection, OpenFlags};
 use std::path::Path;
 
-const VERSAO: i64 = 1;
+const VERSAO: i64 = 2;
 
 /// Ajustes para PC fraco: WAL evita fsync a cada leitura/escrita; cache de 4 MB.
 fn preparar(c: &Connection) -> Res<()> {
@@ -42,6 +42,7 @@ fn iniciar(c: &Connection) -> Res<()> {
     let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     match v {
         0 => c.execute_batch(&format!("BEGIN;{}PRAGMA user_version={VERSAO};COMMIT;", include_str!("esquema.sql")))?,
+        1 => c.execute_batch(&format!("BEGIN;{}PRAGMA user_version=2;COMMIT;", include_str!("migracao_2.sql")))?,
         VERSAO => {}
         _ => return Err(format!("Banco de uma versão mais nova do SicsOpen ({v}). Atualize o programa.").into()),
     }
@@ -83,7 +84,7 @@ pub fn conferir(p: &Path) -> Res<()> {
     let t: i64 = c
         .query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('clientes','seguros','fontes')", [], |r| r.get(0))
         .map_err(|_| ruim)?;
-    if v != VERSAO || t != 3 {
+    if !(1..=VERSAO).contains(&v) || t != 3 {
         return Err(ruim.into());
     }
     let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
@@ -91,4 +92,20 @@ pub fn conferir(p: &Path) -> Res<()> {
         return Err("A cópia de segurança está corrompida.".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn atualiza_banco_da_versao_1() {
+        let c = Connection::open_in_memory().unwrap();
+        let v1 = include_str!("esquema.sql").split("-- Cotações").next().unwrap();
+        c.execute_batch(&format!("{v1}PRAGMA user_version=1;INSERT INTO clientes(nome,nome_busca) VALUES('Ana','ana');")).unwrap();
+        iniciar(&c).unwrap();
+        iniciar(&c).unwrap();
+        let n: i64 = c.query_row("SELECT (SELECT count(*) FROM clientes)*10+(SELECT count(*) FROM cotacoes)", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 10);
+    }
 }

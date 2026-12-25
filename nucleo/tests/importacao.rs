@@ -149,6 +149,33 @@ fn camada_bruta_guarda_tudo_menos_segredos() {
     assert_eq!(um::<String>(&c, "SELECT documento FROM parcelas WHERE documento<>''"), "cartão final 1111");
 }
 
+#[test]
+fn cotacoes_da_azul_vao_para_a_ficha() {
+    let mes = |dono: &str| Origem {
+        especie: Especie::Azul,
+        ..Falsa::default()
+            .com(
+                "cliente",
+                "cpfcgc filial digito pessoa nmclien rddd restac ccep ccompcep cnumero",
+                &["529982247|0|25|F|ANA TESTE|2222|3333|0|0|10"],
+            )
+            .com(
+                "proposta",
+                "nupropo clcpfcgc cldigito clpessoa dtemiss dtinvga vltotal",
+                &["7|529982247|25|F|2011-03-16|2011-03-20|989.50"],
+            )
+            .com("itemauto", "nupropo nmmarca nuplaca nuchass", &["7|GOL|abc-1234|x"])
+            .origem(dono)
+    };
+    let (c, l) = (banco::em_memoria().unwrap(), Connection::open_in_memory().unwrap());
+    let r = carregar(&c, &l, &mut [mes("fev"), mes("jan")], &mut |_| {}).unwrap();
+    assert_eq!(r.clientes, 1);
+    assert_eq!(um::<i64>(&c, "SELECT count(*) FROM cotacoes"), 1, "a mesma cotação em dois meses entra uma vez");
+    assert_eq!(um::<String>(&c, "SELECT placa||total_c||inicio FROM cotacoes"), "ABC1234989502011-03-20");
+    assert_eq!(um::<String>(&c, "SELECT ddd||'-'||numero FROM telefones"), "-22223333", "número partido entre DDD e telefone");
+    assert_eq!(um::<i64>(&c, "SELECT count(*) FROM enderecos"), 0, "endereço sem rua, cidade nem CEP não entra");
+}
+
 /// Roda só quando há dados reais por perto: `SICS_DATA=data cargo test`.
 #[test]
 fn dados_reais_se_disponiveis() {

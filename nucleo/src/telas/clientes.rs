@@ -409,7 +409,7 @@ fn unir(a: &mut App, p: &Pedido, id: i64, nome_dele: &str, outro: i64) -> R {
     )?;
     tx.execute("DELETE FROM telefones WHERE cliente_id=?2 AND numero IN (SELECT numero FROM telefones WHERE cliente_id=?1)", par)?;
     tx.execute("DELETE FROM vinculos WHERE (cliente_id=?1 AND parente_id=?2) OR (cliente_id=?2 AND parente_id=?1)", par)?;
-    for t in ["seguros", "telefones", "enderecos", "contas", "vinculos"] {
+    for t in ["seguros", "telefones", "enderecos", "contas", "vinculos", "cotacoes"] {
         tx.execute(&format!("UPDATE OR IGNORE {t} SET cliente_id=?1 WHERE cliente_id=?2"), par)?;
     }
     tx.execute("UPDATE OR IGNORE vinculos SET parente_id=?1 WHERE parente_id=?2", par)?;
@@ -421,6 +421,29 @@ fn unir(a: &mut App, p: &Pedido, id: i64, nome_dele: &str, outro: i64) -> R {
 
 /// Primeiro procura a outra pessoa, depois escolhe: o cadastro inteiro não cabe
 /// numa lista.
+/// Cotações trazidas dos programas das seguradoras.
+fn cotacoes(a: &App, id: i64) -> Res<Vec<Bloco>> {
+    let mut st =
+        a.c.prepare_cached("SELECT origem,data,inicio,veiculo,placa,total_c FROM cotacoes WHERE cliente_id=?1 ORDER BY data DESC,id")?;
+    let linhas: Vec<Vec<Celula>> = st
+        .query_map([id], |r| {
+            Ok(vec![
+                fmt_data(&r.get::<_, String>(1)?).into(),
+                r.get::<_, String>(0)?.into(),
+                fmt_data(&r.get::<_, String>(2)?).into(),
+                r.get::<_, String>(3)?.into(),
+                r.get::<_, String>(4)?.into(),
+                reais(r.get(5)?).into(),
+            ])
+        })?
+        .collect::<Result<_, _>>()?;
+    if linhas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let colunas = vec![col_fixa("Data"), col("Programa"), col_fixa("Início"), col("Veículo"), col_fixa("Placa"), col_num("Total")];
+    Ok(vec![secao("Cotações antigas"), Tabela::new(colunas, linhas).into()])
+}
+
 fn vinculo(a: &mut App, p: &Pedido, id: i64, nome: &str) -> R {
     if p.post {
         if let Some(outro) = p.f.i("parente").filter(|x| *x != id) {
@@ -495,7 +518,7 @@ fn ver(a: &mut App, id: i64) -> R {
     let mut st = a.c.prepare_cached("SELECT id,ddd,numero,rotulo,atual FROM telefones WHERE cliente_id=?1 ORDER BY atual DESC,id")?;
     let tel: Vec<T5> = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<Result<_, _>>()?;
     let mut st = a.c.prepare_cached(
-        "SELECT id,rotulo,logradouro||CASE WHEN numero<>'' THEN ', '||numero ELSE '' END||CASE WHEN complemento<>'' THEN ' — '||complemento ELSE '' END,
+        "SELECT id,rotulo,ltrim(logradouro||CASE WHEN numero<>'' THEN ', '||numero ELSE '' END||CASE WHEN complemento<>'' THEN ' — '||complemento ELSE '' END,', '),
          bairro||CASE WHEN bairro<>'' AND cidade<>'' THEN ', ' ELSE '' END||cidade||CASE WHEN uf<>'' THEN '/'||uf ELSE '' END||'|'||cep,atual
          FROM enderecos WHERE cliente_id=?1 ORDER BY atual DESC,id",
     )?;
@@ -603,6 +626,7 @@ fn ver(a: &mut App, id: i64) -> R {
     m.push(Bloco::Colunas(vec![vec![Bloco::Quadro(contatos)], vec![Bloco::Quadro(enderecos)]]));
     m.push(secao("Apólices"));
     m.push(apolices);
+    m.extend(cotacoes(a, id)?);
     m.extend(divergencias(a, "cliente", id)?);
     tela(nome, "/clientes", m)
 }

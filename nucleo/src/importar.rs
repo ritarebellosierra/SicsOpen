@@ -583,6 +583,7 @@ impl<'c> Uniao<'c> {
 
     fn endereco(&self, cli: i64, fonte: i64, novo: bool, e: [String; 8]) -> Res<()> {
         let [rotulo, log, num, comp, bairro, cidade, uf, cep] = e;
+        let cep = if cep.starts_with("00000") { String::new() } else { cep };
         if log.is_empty() && cidade.is_empty() && cep.is_empty() {
             return Ok(());
         }
@@ -609,7 +610,12 @@ impl<'c> Uniao<'c> {
     }
 
     fn um_telefone(&self, cli: i64, fonte: i64, novo: bool, ddd: &str, num: &str, rotulo: &str) -> Res<()> {
-        let (ddd, d) = (sem_zeros(&digitos(ddd)).to_string(), digitos(num));
+        let (mut ddd, mut d) = (sem_zeros(&digitos(ddd)).to_string(), digitos(num));
+        // Número inteiro digitado por engano a partir do campo do DDD.
+        if ddd.len() > 2 && (8..=9).contains(&(ddd.len() + d.len())) {
+            d.insert_str(0, &ddd);
+            ddd.clear();
+        }
         if d.len() < 3 || d.bytes().all(|b| b == b'0') {
             return Ok(());
         }
@@ -1275,14 +1281,10 @@ impl<'c> Uniao<'c> {
         let t = f.ler("cliente")?;
         let mut usados = HashSet::new();
         let mut novos = 0;
+        let mut por_doc: HashMap<String, i64> = HashMap::new();
         for l in t.iter() {
             let pj = l.s("pessoa") == "J";
-            let base = l.i("cpfcgc");
-            let doc = match (base, pj) {
-                (0, _) => String::new(),
-                (_, true) => format!("{base:0>8}{:0>4}{:0>2}", l.i("filial"), l.i("digito")),
-                (_, false) => format!("{base:0>9}{:0>2}", l.i("digito")),
-            };
+            let doc = documento_azul(&l, "cpfcgc", "filial", "digito", pj);
             let nome = l.s("nmclien");
             if nome.is_empty() {
                 continue;
@@ -1306,6 +1308,7 @@ impl<'c> Uniao<'c> {
             let ident = self.ident(&doc, &v[0]);
             let (id, novo) = self.cliente(fonte, "", ident, v, &mut usados)?;
             novos += i64::from(novo);
+            por_doc.insert(doc, id);
             for (p, rot) in [("r", "Residencial"), ("c", "Comercial")] {
                 let g = |c: &str| l.s(&format!("{p}{c}"));
                 let cep = juntar(&[l.cod(&format!("{p}cep")), l.s(&format!("{p}compcep"))], "");
@@ -1316,10 +1319,39 @@ impl<'c> Uniao<'c> {
             }
             self.telefone(id, fonte, novo, &l.s("ddcelclie"), &l.s("celclient"), "Celular")?;
         }
+        self.azul_cotacoes(fonte, f, &por_doc)?;
         self.c.execute(
             "UPDATE fontes SET clientes=?1,clientes_novos=?2,seguros=?3 WHERE id=?4",
             params![t.linhas.len() as i64, novos, 0, fonte],
         )?;
+        Ok(())
+    }
+
+    /// Cotações guardadas no programa da Azul. A mesma se repete em vários meses.
+    fn azul_cotacoes(&self, fonte: i64, f: &mut dyn Fonte, por_doc: &HashMap<String, i64>) -> Res<()> {
+        let mut carros: HashMap<String, (String, String, String)> = HashMap::new();
+        for l in f.ler("itemauto")?.iter() {
+            let placa = l.s("nuplaca").to_uppercase().replace(['-', ' '], "");
+            carros.entry(l.s("nupropo")).or_insert((l.s("nmmarca"), placa, l.s("nuchass").to_uppercase()));
+        }
+        for l in f.ler("proposta")?.iter() {
+            let doc = documento_azul(&l, "clcpfcgc", "clfilial", "cldigito", l.s("clpessoa") == "J");
+            if doc.is_empty() {
+                continue;
+            }
+            // O cliente pode constar só de outro mês ou do próprio SICS.
+            let cli = match por_doc.get(&doc) {
+                Some(id) => Some(*id),
+                None => self.clientes.iter().find(|u| u.valores[1] == doc).map(|u| u.id),
+            };
+            let Some(cli) = cli else { continue };
+            let (veiculo, placa, chassi) = carros.get(&l.s("nupropo")).cloned().unwrap_or_default();
+            self.c.execute(
+                "INSERT INTO cotacoes(cliente_id,origem,data,inicio,veiculo,placa,chassi,total_c,fonte) SELECT ?1,'Azul Seguros',?2,?3,?4,?5,?6,?7,?8
+                 WHERE NOT EXISTS(SELECT 1 FROM cotacoes WHERE cliente_id=?1 AND data=?2 AND inicio=?3 AND veiculo=?4 AND placa=?5 AND total_c=?7)",
+                params![cli, l.data("dtemiss"), l.data("dtinvga"), veiculo, placa, chassi, l.centavos("vltotal"), fonte],
+            )?;
+        }
         Ok(())
     }
 
@@ -1417,6 +1449,15 @@ fn separar_telefones(s: &str) -> (Vec<String>, bool) {
         return (vec![todos], s.chars().any(char::is_alphabetic));
     }
     (nums, sobra)
+}
+
+/// A Azul guarda o documento em três números: base, filial e dígito.
+fn documento_azul(l: &Linha, base: &str, filial: &str, digito: &str, pj: bool) -> String {
+    match (l.i(base), pj) {
+        (0, _) => String::new(),
+        (b, true) => format!("{b:0>8}{:0>4}{:0>2}", l.i(filial), l.i(digito)),
+        (b, false) => format!("{b:0>9}{:0>2}", l.i(digito)),
+    }
 }
 
 fn ano_plausivel(d: &str) -> bool {
