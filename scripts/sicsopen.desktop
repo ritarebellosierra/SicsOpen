@@ -6,5 +6,6 @@ Comment=Clientes, apólices, comissões e renovações
 Exec=sicsopen
 Icon=sicsopen
 Terminal=false
+StartupWMClass=sicsopen
 Categories=Office;Finance;
 Keywords=sics;seguros;corretora;apólice;clientes;

@@ -17,7 +17,7 @@ fi
 ORIGEM="$RAIZ/target/release/sicsopen"
 [ -x "$ORIGEM" ] || { echo "Compile antes: cargo build --release -p sicsopen"; exit 1; }
 install -Dm755 "$ORIGEM" "$BIN"
-install -Dm644 "$RAIZ/src-tauri/icons/icon.png" "$ICONE"
+install -Dm644 "$RAIZ/janela/icone.png" "$ICONE"
 mkdir -p "$(dirname "$ATALHO")"
 sed "s|^Exec=.*|Exec=$BIN|" "$RAIZ/scripts/sicsopen.desktop" > "$ATALHO"
 command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$ATALHO")" 2>/dev/null || true

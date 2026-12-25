@@ -1,26 +1,29 @@
 #!/usr/bin/env bash
-# Prepara os cabeçalhos do WebKitGTK/GTK para compilar o app SEM sudo.
+# Prepara o que falta para compilar a janela (FLTK) SEM sudo: cmake e os
+# cabeçalhos do X11, Xft e Fontconfig.
 #
-# Baixa os pacotes -dev do Debian/Ubuntu/Mint e os extrai numa pasta do usuário;
-# nada é instalado no sistema. As bibliotecas de execução (libwebkit2gtk-4.1-0)
-# continuam sendo as do sistema.
+# Baixa os pacotes do próprio Debian/Ubuntu/Mint (o apt confere a assinatura) e
+# os extrai numa pasta do usuário; nada é instalado no sistema. As bibliotecas
+# de execução continuam sendo as do sistema.
 #
 # Uso:  source scripts/ambiente-sem-sudo.sh && cargo build --release -p sicsopen
 #
 # Quem tem sudo não precisa disto:
-#   sudo apt install libwebkit2gtk-4.1-dev build-essential
+#   sudo apt install build-essential cmake libx11-dev libxext-dev libxft-dev \
+#     libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
 
 SICS_SYSROOT="${SICS_SYSROOT:-$HOME/.local/opt/sicsopen-sysroot}"
 
 _sics_preparar() (
   set -euo pipefail
   local lib="$SICS_SYSROOT/usr/lib/x86_64-linux-gnu" tmp
-  if [ ! -e "$lib/pkgconfig/webkit2gtk-4.1.pc" ]; then
+  if [ ! -x "$SICS_SYSROOT/usr/bin/cmake" ] || [ ! -e "$SICS_SYSROOT/usr/include/X11/Xft/Xft.h" ]; then
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
     cd "$tmp"
-    apt-get install --print-uris -y --no-install-recommends libwebkit2gtk-4.1-dev \
-      | grep "^'" | cut -d"'" -f2 | grep -E 'dev' > uris
-    xargs -a uris -P4 -n1 curl -sfO --retry 3
+    apt-get install --print-uris -y --no-install-recommends cmake libx11-dev libxext-dev libxft-dev \
+      libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev \
+      | grep "^'" | awk '{print $2}' | cut -d_ -f1 > pacotes
+    xargs -a pacotes apt-get download
     mkdir -p "$SICS_SYSROOT"
     for d in *.deb; do dpkg -x "$d" "$SICS_SYSROOT"; done
   fi
@@ -31,16 +34,16 @@ _sics_preparar() (
     for c in "/usr/lib/x86_64-linux-gnu/$alvo" "/usr/lib/x86_64-linux-gnu/$base"; do
       [ -n "$base" ] && [ -e "$c" ] && ln -sf "$c" "$l" && break
     done
-  done
-  # .pc que já existem no sistema também precisam ser vistos pelo sysroot.
-  for d in /usr/lib/x86_64-linux-gnu/pkgconfig /usr/share/pkgconfig; do
-    [ -d "$d" ] || continue
-    for p in "$d"/*.pc; do
-      [ -e "$SICS_SYSROOT$d/$(basename "$p")" ] || { mkdir -p "$SICS_SYSROOT$d"; cp "$p" "$SICS_SYSROOT$d/"; }
-    done
-  done
+  done || true
 )
 _sics_preparar || echo "ERRO: falha ao preparar $SICS_SYSROOT" >&2
 
-export PKG_CONFIG_SYSROOT_DIR="$SICS_SYSROOT"
-export PKG_CONFIG_LIBDIR="$SICS_SYSROOT/usr/lib/x86_64-linux-gnu/pkgconfig:$SICS_SYSROOT/usr/share/pkgconfig"
+export PATH="$SICS_SYSROOT/usr/bin:$PATH"
+# Só o cmake precisa das bibliotecas extraídas para rodar.
+export LD_LIBRARY_PATH="$SICS_SYSROOT/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export CMAKE_PREFIX_PATH="$SICS_SYSROOT/usr"
+export CMAKE_INCLUDE_PATH="$SICS_SYSROOT/usr/include:$SICS_SYSROOT/usr/include/freetype2"
+export CMAKE_LIBRARY_PATH="$SICS_SYSROOT/usr/lib/x86_64-linux-gnu"
+export CFLAGS="-isystem $SICS_SYSROOT/usr/include -isystem $SICS_SYSROOT/usr/include/freetype2"
+export CXXFLAGS="$CFLAGS"
+export RUSTFLAGS="-L native=$SICS_SYSROOT/usr/lib/x86_64-linux-gnu"
