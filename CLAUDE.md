@@ -4,15 +4,19 @@ Reimplementação aberta do SICS/SicsWin (gestão de corretora de seguros legado
 Leia `README.md` e `docs/` antes de mexer.
 
 ## Stack (obrigatória)
-- **100% Rust** — decisão do usuário (dez/2026); substitui o plano com React.
-- `nucleo/`: dados, regras, importação e telas (HTML via `maud`). Sem JavaScript.
-- `src-tauri/`: janela **Tauri 2.x** que serve o núcleo em `sics://localhost`.
+- **Rust, sem HTML e sem JavaScript** — decisão do usuário (dez/2026), pelo
+  desempenho em máquina modesta. Nada de WebView, Tauri ou motor de navegador.
+- `nucleo/`: dados, regras, importação e telas. Cada tela é descrita em blocos
+  (`src/vista.rs`), sem saber quem desenha. Impressão em PDF (`src/pdf.rs`).
+- `janela/`: interface nativa **FLTK** (`fltk-rs`, Xlib/Xft, sem GPU). Só
+  desenha blocos e repassa cliques; nenhuma regra de negócio.
 - **SQLite** via `rusqlite`. Dinheiro em centavos, datas em texto ISO.
 - Sem sudo na máquina: `source scripts/ambiente-sem-sudo.sh` antes de compilar.
 
 ## Restrição-mestra
 Alvo é **PC lento (Atom, 4 GB RAM, Linux Mint)**. Otimize RAM/CPU/binário.
-Pagine no SQL, indexe colunas de busca, envie DTOs enxutos ao front.
+Pagine no SQL, indexe colunas de busca; a janela recebe só o que vai mostrar.
+Meça antes de afirmar que ficou mais leve.
 
 ## Dados
 - Bancos legados e dumps ficam em `data/` e **nunca** são commitados.

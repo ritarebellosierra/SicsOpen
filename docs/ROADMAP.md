@@ -15,10 +15,10 @@
 - [x] Esquema SQLite com chaves e índices (`nucleo/src/esquema.sql`)
 - [x] União das quatro versões por identidade real
 - [x] Conferência tabela a tabela contra o legado
-- [x] Interface: HTML gerado em Rust, sem JavaScript
+- [x] Interface nativa em FLTK, sem HTML (substituiu a primeira versão em Tauri)
 
 ## Fase 2 — Esqueleto do app
-- [x] Janela Tauri 2.x
+- [x] Janela nativa
 - [x] Listagem paginada
 - [x] Login novo (Argon2), troca de senha e vários usuários
 
@@ -35,6 +35,8 @@
 - [x] Cópia de segurança e restauração
 
 ## Possíveis próximos passos
+- [ ] Interface opcional em GPUI, lendo a mesma `vista.rs`
+- [ ] Cartas (renovação, aniversário) e gráficos do SICS
 - [ ] Digitalização e anexos por cliente/apólice
 - [ ] Repasse a prepostos (tabelas vazias no legado)
 - [ ] Confirmar com quem usava o SICS o significado de `parstatus`

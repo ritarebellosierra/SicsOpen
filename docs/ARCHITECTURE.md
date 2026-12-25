@@ -4,36 +4,43 @@ Alvo: **Intel Atom de 2 núcleos, 4 GB de RAM, Linux Mint**. Tudo é decidido pa
 gastar pouca memória e pouca CPU.
 
 ```
-┌────────────────────┐  sics://localhost/clientes?q=…  ┌──────────────────────────┐
-│ Janela (src-tauri) │ ──────────────────────────────► │ Núcleo (nucleo)          │
-│ WebView do sistema │                                 │ rota → SQL → HTML (maud) │
-│ JavaScript OFF     │ ◄────────── HTML pronto ─────── │ SQLite (rusqlite)        │
-└────────────────────┘                                 └──────────────────────────┘
+ janela/ (FLTK)            nucleo/
+┌──────────────┐ Pedido  ┌─────────────────────────────────────────┐
+│ ui.rs        │ ──────► │ app.rs → telas/*.rs → SQL (rusqlite)     │
+│ pagina.rs    │ ◄────── │ devolve uma Tela feita de blocos         │
+└──────────────┘ Tela    │ (vista.rs): título, tabela, formulário…  │
+                         │ pdf.rs desenha os mesmos blocos no papel │
+                         └─────────────────────────────────────────┘
 ```
+
+O núcleo **descreve** a tela; quem desenha é a janela. Os testes leem a mesma
+descrição, por isso cobrem todas as telas sem abrir janela nenhuma.
 
 ## Decisões
 
 | Decisão | Motivo |
 |---|---|
-| HTML gerado no Rust, sem JavaScript | Só uma linguagem; não há motor JS nem estado duplicado na tela |
-| Protocolo próprio, sem porta de rede | Nenhum outro programa ou máquina alcança os dados |
-| Uma linha de execução dona do banco | Sem travas; a janela não congela durante consultas |
-| `legado.db` separado de `sicsopen.db` | O banco do dia a dia fica com poucos MB; as 205 tabelas antigas só abrem quando consultadas |
-| Formulários descritos por tabelas de campos | Validação, exibição e gravação num só lugar (`telas/cadastro.rs`) |
-| Paginação e filtros no SQL | A tela recebe no máximo 40 linhas por vez |
+| FLTK, sem WebView e sem GPU | Cerca de 15 MB de memória, contra cerca de 200 MB da versão com WebView |
+| Uma linha de execução dona do banco | A janela não congela durante consultas |
+| `legado.db` separado de `sicsopen.db` | O banco do dia a dia fica com poucos MB |
+| Formulários descritos por listas de campos | Validação, exibição e gravação num só lugar (`telas/cadastro.rs`) |
+| Paginação e filtros no SQL | A tela recebe poucas linhas por vez |
 
-O protocolo próprio do WebKit não segue redirecionamentos HTTP; após gravar, a
-resposta é uma página mínima com `meta refresh`. `/imprimir` é interceptado pela
-casca, que chama a impressão nativa.
+## Como acrescentar
+
+**Um relatório:** um item na lista `RELATORIOS` de `telas/relatorios.rs` (nome,
+colunas e SQL). Tela, soma, planilha e PDF saem prontos.
+
+**Uma tela:** uma função em `nucleo/src/telas/` que devolve blocos de `vista.rs`,
+uma linha no `match` de `app.rs` e, se for do menu, um item em `telas::MENU`.
+
+**Outra interface (ex.: GPUI):** um crate novo que envia `Pedido` a `App::atender`
+e desenha a `Tela` recebida. `janela/src/pagina.rs` serve de exemplo: trate cada
+variante de `Bloco` e transforme cliques em `Destino`. O núcleo não muda.
 
 ## Segurança
 
-- CSP `default-src 'none'`; navegação para fora de `sics:` é bloqueada.
 - Senhas com Argon2id; sessão expira após uma hora parada.
 - Pasta de dados `0700`, bancos `0600`. Os arquivos **não** são criptografados.
-- Exclusões e gravações só por POST; todo texto é escapado pelo `maud`.
-
-## Medidas (Atom Z37xx, dados reais)
-
-- Importação completa (4 bancos do SICS + Azul + CEP): cerca de 14 s.
-- Página mais lenta entre 24.490 visitadas: 56 ms (sem contar o desenho na tela).
+- Abrir uma tela nunca altera dados; só ações explícitas (`Pedido::enviar`).
+- Nenhuma ação que altera dados recebe o foco inicial: um Enter a mais é inofensivo.

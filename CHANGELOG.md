@@ -3,6 +3,18 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/);
 versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] - 2026-12-25
+
+### Alterado
+- Janela nativa em FLTK no lugar do Tauri: sem HTML, sem WebView e sem GPU. A
+  memória caiu de cerca de 200 MB para cerca de 15 MB.
+- Impressão por PDF gerado no próprio programa, aberto no leitor do sistema.
+- Relatórios com os nomes do SICS; agora são 24, mais as etiquetas.
+- Seguradoras, ramos e formas de pagamento mais usados aparecem primeiro.
+
+### Adicionado
+- Guia para quem usava o SICS (`docs/GUIA.md`).
+
 ## [0.1.0] - 2026-12-25
 
 Primeira versão do SicsOpen.

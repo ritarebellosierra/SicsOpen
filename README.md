@@ -28,13 +28,14 @@ migra para um formato moderno e dá vida nova ao sistema.
 
 ## Arquitetura
 
-100% Rust: o núcleo gera as telas em HTML e uma janela **Tauri** as mostra, com
-o JavaScript desligado. Dados em **SQLite**. Sem Node, sem servidor, sem internet.
+100% Rust, com janela nativa (**FLTK**): sem navegador embutido, sem HTML e sem usar
+a GPU. O programa ocupa cerca de 15 MB de memória. Dados em **SQLite**, sem servidor
+e sem internet. Para quem vem do SICS: [docs/GUIA.md](docs/GUIA.md).
 Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ```
-nucleo/      dados, regras, importação do legado e telas (testável sem janela)
-src-tauri/   a janela e os comandos de terminal
+nucleo/      dados, regras, importação e a descrição das telas (testável sem janela)
+janela/      desenha as telas com FLTK; comandos de terminal
 scripts/     instalação, pacote .deb e ambiente de compilação sem sudo
 docs/        sistema legado, modelagem e arquitetura
 data/        bancos antigos — NÃO versionado
@@ -45,7 +46,7 @@ data/        bancos antigos — NÃO versionado
 Precisa de [Rust](https://rustup.rs) e, no Debian/Ubuntu/Mint:
 
 ```bash
-sudo apt install build-essential libwebkit2gtk-4.1-dev
+sudo apt install build-essential cmake libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libfontconfig-dev
 # sem sudo:  source scripts/ambiente-sem-sudo.sh
 cargo build --release -p sicsopen
 ./scripts/instalar.sh       # só para o seu usuário, com atalho no menu
