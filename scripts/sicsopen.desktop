@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SicsOpen
+GenericName=Gestão de corretora de seguros
+Comment=Clientes, apólices, comissões e renovações
+Exec=sicsopen
+Icon=sicsopen
+Terminal=false
+Categories=Office;Finance;
+Keywords=sics;seguros;corretora;apólice;clientes;
