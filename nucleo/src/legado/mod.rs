@@ -160,7 +160,7 @@ fn texto_fixo(b: &[u8], jet3: bool) -> String {
     } else if jet3 {
         b.iter().map(|c| *c as char).collect()
     } else {
-        char::decode_utf16(b.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]]))).map(|r| r.unwrap_or('?')).collect()
+        char::decode_utf16(b.as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p))).map(|r| r.unwrap_or('?')).collect()
     };
     s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string()
 }

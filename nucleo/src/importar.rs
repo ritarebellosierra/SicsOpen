@@ -601,7 +601,14 @@ impl<'c> Uniao<'c> {
         Ok(())
     }
 
+    /// O SICS deixava digitar vários números num campo só.
     fn telefone(&self, cli: i64, fonte: i64, novo: bool, ddd: &str, num: &str, rotulo: &str) -> Res<()> {
+        let (nums, sobra) = separar_telefones(num);
+        let rot = if sobra { juntar(&[rotulo.to_string(), num.trim().to_string()], " · ") } else { rotulo.to_string() };
+        nums.iter().try_for_each(|n| self.um_telefone(cli, fonte, novo, ddd, n, &rot))
+    }
+
+    fn um_telefone(&self, cli: i64, fonte: i64, novo: bool, ddd: &str, num: &str, rotulo: &str) -> Res<()> {
         let (ddd, d) = (sem_zeros(&digitos(ddd)).to_string(), digitos(num));
         if d.len() < 3 || d.bytes().all(|b| b == b'0') {
             return Ok(());
@@ -1382,6 +1389,35 @@ impl<'c> Uniao<'c> {
     }
 }
 
+/// Números contidos num campo de telefone e se há algo além deles (ramal, nome).
+fn separar_telefones(s: &str) -> (Vec<String>, bool) {
+    let todos = digitos(s);
+    if todos.len() <= 9 {
+        return (vec![todos], s.chars().any(char::is_alphabetic));
+    }
+    let grupos: Vec<&str> = s.split(|c: char| !c.is_ascii_digit()).filter(|g| !g.is_empty()).collect();
+    let (mut nums, mut i, mut sobra) = (Vec::new(), 0, s.chars().any(char::is_alphabetic));
+    while i < grupos.len() {
+        let tam = |k: usize| grupos.get(i + k).map_or(0, |g| g.len());
+        let usar = match (tam(0), tam(1), tam(2)) {
+            (8 | 9, _, _) => 1,
+            (4 | 5, 4, _) => 2,
+            (1, 4, 4) => 3,
+            _ => 0,
+        };
+        if usar > 0 {
+            nums.push(grupos[i..i + usar].concat());
+        } else {
+            sobra = true;
+        }
+        i += usar.max(1);
+    }
+    if nums.is_empty() {
+        return (vec![todos], s.chars().any(char::is_alphabetic));
+    }
+    (nums, sobra)
+}
+
 /// Vigência da apólice. Datas ausentes ou impossíveis (há uma no ano 6017) são
 /// trocadas pela emissão/cadastro + 1 ano, com aviso visível na apólice.
 fn vigencia(l: &Linha) -> (String, String, String) {
@@ -1428,5 +1464,25 @@ fn rotulo_legado(c: &str) -> &str {
         "cep" => "CEP",
         "cidade" => "Cidade",
         c => c,
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::separar_telefones;
+
+    #[test]
+    fn varios_telefones_num_campo() {
+        let sep = |s: &str| {
+            let (n, x) = separar_telefones(s);
+            (n.join(" "), x)
+        };
+        assert_eq!(sep("2222-3333"), ("22223333".into(), false));
+        assert_eq!(sep("22223333/44445555"), ("22223333 44445555".into(), false));
+        assert_eq!(sep("2222 - 3333 / 4444 - 5555"), ("22223333 44445555".into(), false));
+        assert_eq!(sep("9 9999-8888 - 2222-3333"), ("999998888 22223333".into(), false));
+        assert_eq!(sep("2222-3333 (ramal 1234)"), ("22223333".into(), true));
+        assert_eq!(sep("2222-3333 4444-5555/ 66667777"), ("22223333 44445555 66667777".into(), false));
+        assert_eq!(sep("02122223333"), ("02122223333".into(), false));
     }
 }

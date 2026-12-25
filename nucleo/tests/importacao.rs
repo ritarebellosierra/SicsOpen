@@ -148,7 +148,7 @@ fn dados_reais_se_disponiveis() {
     let dir = std::env::temp_dir().join(format!("sicsopen-teste-{}", std::process::id()));
     let pasta = std::path::PathBuf::from(pasta);
     let pasta = if pasta.is_relative() { std::path::Path::new("..").join(pasta) } else { pasta };
-    let r = sicsopen_nucleo::importar::importar(&[pasta.clone()], &dir, false, &mut |_| {}).unwrap();
+    let r = sicsopen_nucleo::importar::importar(std::slice::from_ref(&pasta), &dir, false, &mut |_| {}).unwrap();
     // Nenhuma apólice se perde: soma das novidades de cada versão = total.
     assert_eq!(r.fontes.iter().map(|f| f.4).sum::<i64>(), r.seguros);
     assert!(r.seguros >= r.fontes.iter().map(|f| f.2).max().unwrap());
